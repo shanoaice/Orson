@@ -47,15 +47,14 @@ internal static class NativeListMarshal
   }
 
   /// <summary>
-  /// Materializes a caller-owned native list of lifetime-anchored views into an array and frees the native list.
+  /// Materializes a caller-owned native list of context-dependent views into an array and frees the native list.
   /// </summary>
-  internal static unsafe T[] MaterializeAndFree<T>(
+  internal static unsafe T[] MaterializeAndFree<T, TState>(
     _alpm_list_t* list,
-    delegate*<void*, Lifetime, T> factory,
-    Lifetime lifetime,
+    delegate*<void*, TState, T> factory,
+    TState state,
     delegate* unmanaged[Cdecl]<void*, void> innerFree = null)
   {
-    ArgumentNullException.ThrowIfNull(lifetime);
     if (list == null) return [];
 
     try
@@ -65,7 +64,7 @@ internal static class NativeListMarshal
       var i = 0;
       for (var node = list; node != null; node = node->next)
       {
-        result[i++] = factory(node->data, lifetime);
+        result[i++] = factory(node->data, state);
       }
       return result;
     }

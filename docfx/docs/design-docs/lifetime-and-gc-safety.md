@@ -74,8 +74,9 @@ which a view still passes its check.
 | `SafeAlpmHandle.ReleaseHandle`              | the root domain, before `alpm_release`                                                                   |
 | `Transaction.Commit()`                      | the root domain, before `alpm_trans_commit`                                                              |
 | `Transaction.Dispose()`                     | the transaction domain, before `alpm_trans_release`                                                      |
-| `Database.Unregister()`                     | the database domain and the root domain, because removing a database frees its node in the handle's list |
-| `AlpmSession.UnregisterAllSyncDatabases()`  | the root domain, and it clears the per-pointer registry                                                  |
+| `Database.Unregister()`                     | that database's domain (cascading into its facets), removes it from `SyncDatabaseRegistry`, and retires the sync-database list domain |
+| `SyncDatabase.Update()`                     | that database's `PackageCache` facet only, leaving `SyncDatabase` wrappers and server lists alive        |
+| `AlpmSession.UnregisterAllSyncDatabases()`  | every registered sync-database domain, the sync-database list domain, and clears `SyncDatabaseRegistry`  |
 | `LoadedPackage.Dispose()` and the hand-over | that package's own domain                                                                                |
 
 Two consequences are deliberate. A commit invalidates every view in the session, not only local

@@ -19,43 +19,14 @@ public sealed unsafe partial class SyncDatabase : Database
   }
 
   /// <summary>
-  /// Element factory for <see cref="AlpmSession.GetSyncDatabases" />: resolves the per-database token from the
-  /// handle registry keyed by the native pointer, so two wrappers for the same database - and two enumerations of the same
-  /// list - share one token and one invalidation.
+  /// Sync-database package and group caches are freed independently by <see cref="Update" />, leaving the database
+  /// handle and its server lists alive.
   /// </summary>
-  /// <remarks>
-  /// The name is read only when the pointer is not registered yet: on a fresh list the database is alive and the
-  /// read is safe. A list obtained <i>before</i> a registry mutation (<see cref="AlpmSession.RegisterSyncDatabase" />,
-  /// <see cref="Unregister" />, <see cref="AlpmSession.UnregisterAllSyncDatabases" />) can hold nodes those calls freed;
-  /// re-fetch the list after mutating the registry instead of re-enumerating a stale one.
-  /// </remarks>
-  internal static SyncDatabase Factory(void* ptr, Lifetime lifetime)
-  {
-    RootLifetime root;
-    ChildLifetime? syncListLifetime = null;
-    if (lifetime is RootLifetime r)
-    {
-      root = r;
-    }
-    else if (lifetime is ChildLifetime c)
-    {
-      root = c.Root;
-      syncListLifetime = c;
-    }
-    else
-    {
-      throw new InvalidOperationException("Sync databases must be enumerated against a root or child lifetime domain.");
-    }
+  internal override ChildLifetime CacheLifetime
+    => Lifetime.Facet(LifetimeFacet.PackageCache, Lifetime.Target);
 
-    var name = NativeString.FromNative((nint)NativeMethods.alpm_db_get_name((_alpm_db_t*)ptr)) ?? "(unknown)";
-    var token = root.GetLifetimeTokenForHandle(ptr, $"the sync database {name}");
-    return new SyncDatabase((_alpm_db_t*)ptr, token, () =>
-    {
-      token.Invalidate("Database.Unregister()");
-      root.ForgetHandle(ptr);
-      syncListLifetime?.Invalidate("Database.Unregister()");
-    });
-  }
+  internal override void InvalidateViews(string reason)
+    => Lifetime.InvalidateFacet(LifetimeFacet.PackageCache, reason);
 
   /// <summary>The tree name of this sync repository.</summary>
   public string TreeName => Name;

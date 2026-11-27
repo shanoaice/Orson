@@ -50,7 +50,7 @@ public sealed class Group
     Span<byte> scratch = stackalloc byte[64];
     using var nameBuf = new Utf8Buffer(Name, scratch);
     var result = NativeMethods.alpm_find_group_pkgs(dbs.ValidatedNative(), nameBuf.Ptr);
-    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFactory, dbs.Lifetime.Domain);
+    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, (IReadOnlyCollection<Database>)dbs);
     GC.KeepAlive(this);
     return list;
   }
@@ -67,44 +67,31 @@ public sealed class Group
     Span<byte> scratch = stackalloc byte[64];
     using var nameBuf = new Utf8Buffer(Name, scratch);
     var result = NativeMethods.alpm_find_group_pkgs(dbs.ValidatedNative(), nameBuf.Ptr);
-    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFactory, dbs.Lifetime.Domain);
+    var list = dbs is SyncDatabaseList syncList
+      ? NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromRegistry, syncList.Registry)
+      : NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, (IReadOnlyCollection<Database>)dbs);
     GC.KeepAlive(this);
     return list;
   }
 
-  /// <summary>
-  /// Element factory for <see cref="FindPackages(AlpmList{Database})" />: binds a package to the domain of the database that owns
-  /// it.
-  /// </summary>
-  /// <remarks>
-  /// <c>alpm_find_group_pkgs</c> answers with packages from several databases and does not say which one each came from, so
-  /// the owner is asked for with <c>alpm_pkg_get_db</c> and resolved through the session's pointer registry. Without this
-  /// the members would all carry the session domain, which is correct but coarse: it is the last domain to move, so one
-  /// database being unregistered would retire packages that still belong to a live sibling.
-  /// </remarks>
-  internal static unsafe PackageView GroupPackageFactory(void* ptr, Lifetime sessionDomain)
+  private static unsafe _alpm_db_t* GetOwningDatabase(_alpm_pkg_t* pkg)
   {
-    var db = NativeMethods.alpm_pkg_get_db((_alpm_pkg_t*)ptr);
-    if (db == null)
-    {
-      throw new InvalidOperationException("Group member package has no owning database.");
-    }
+    var db = NativeMethods.alpm_pkg_get_db(pkg);
+    return db != null
+      ? db
+      : throw new InvalidOperationException("Group member package has no owning database.");
+  }
 
-    ChildLifetime? dbLifetime = null;
-    if (sessionDomain is RootLifetime root)
-    {
-      dbLifetime = root.GetLifetimeTokenForHandle(db, "a group member's database");
-    }
-    else if (sessionDomain is ChildLifetime child)
-    {
-      dbLifetime = child.Root.GetLifetimeTokenForHandle(db, "a group member's database");
-    }
+  private static unsafe PackageView GroupPackageFromRegistry(void* ptr, SyncDatabaseRegistry registry)
+  {
+    var pkg = (_alpm_pkg_t*)ptr;
+    var dbDomain = registry.GetOrCreateDomain(GetOwningDatabase(pkg));
+    return new PackageView(pkg, dbDomain.Facet(LifetimeFacet.PackageCache, dbDomain.Target));
+  }
 
-    if (dbLifetime is null)
-    {
-      throw new InvalidOperationException("Could not resolve database lifetime for group package.");
-    }
-
-    return new PackageView((_alpm_pkg_t*)ptr, dbLifetime);
+  private static unsafe PackageView GroupPackageFromDatabases(void* ptr, IReadOnlyCollection<Database> databases)
+  {
+    var pkg = (_alpm_pkg_t*)ptr;
+    return new PackageView(pkg, Database.ResolveLifetime(databases, GetOwningDatabase(pkg)));
   }
 }

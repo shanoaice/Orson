@@ -235,6 +235,57 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
+  public void SyncDatabaseUnregister_FromOlderListWrapper_StillRetiresNewerSyncDatabaseList()
+  {
+    var core = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
+    var extra = _environment.AlpmSession.RegisterSyncDatabase("extra", SigLevel.UseDefault);
+
+    var firstList = _environment.AlpmSession.GetSyncDatabases();
+    var coreFromFirstList = firstList.First(db => db.Name == "core");
+
+    extra.Unregister();
+
+    var secondList = _environment.AlpmSession.GetSyncDatabases();
+    Assert.Single([.. secondList]);
+
+    coreFromFirstList.Unregister();
+
+    Assert.Throws<AlpmLifetimeException>(() => core.Name);
+    var thrown = Assert.Throws<AlpmLifetimeException>(secondList.ToArray);
+    Assert.Equal("the sync database list", thrown.Target);
+    Assert.Equal("Database.Unregister()", thrown.InvalidatedBy);
+  }
+
+  [Fact]
+  public void SyncDatabaseUpdate_RetiresPackageViews_WhileKeepingSiblingDatabaseWrappersAndServersAlive()
+  {
+    var dbpath = _environment.AlpmSession.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-upd", "pkg-upd", "grp-upd");
+
+    var syncDb1 = _environment.AlpmSession.RegisterSyncDatabase("repo-upd", SigLevel.UseDefault);
+    syncDb1.AddServer("https://example.invalid/$repo");
+    syncDb1.AddCacheServer("https://cache.invalid/$repo");
+    var servers = syncDb1.Servers;
+    var cacheServers = syncDb1.CacheServers;
+
+    var syncDb2 = _environment.AlpmSession.GetSyncDatabases().Single();
+    var pkg = syncDb2.GetPackage("pkg-upd");
+    Assert.NotNull(pkg);
+
+    // TryUpdate invalidates the package-cache facet before attempting the download.
+    _ = syncDb1.TryUpdate(force: false, out _, out _);
+
+    var pkgThrown = Assert.Throws<AlpmLifetimeException>(() => pkg.Value.Name);
+    Assert.Equal("the sync database repo-upd", pkgThrown.Target);
+    Assert.Equal("Database.Update", pkgThrown.InvalidatedBy);
+
+    Assert.Equal("repo-upd", syncDb1.Name);
+    Assert.Equal("repo-upd", syncDb2.Name);
+    Assert.Equal(["https://example.invalid/$repo"], servers.ToArray());
+    Assert.Equal(["https://cache.invalid/$repo"], cacheServers.ToArray());
+  }
+
+  [Fact]
   public void UnregisterAllSyncDatabases_RetiresTheRetainedSyncDatabaseList()
   {
     _ = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
@@ -244,7 +295,77 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
     _environment.AlpmSession.UnregisterAllSyncDatabases();
 
-    Assert.Throws<AlpmLifetimeException>(retained.ToArray);
+    var thrown = Assert.Throws<AlpmLifetimeException>(retained.ToArray);
+    Assert.Equal("the sync database list", thrown.Target);
+    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", thrown.InvalidatedBy);
+  }
+
+  [Fact]
+  public void UnregisterAllSyncDatabases_RetiresSyncDatabasesAndTheirViews()
+  {
+    var dbpath = _environment.AlpmSession.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-unreg", "pkg-unreg", "grp-unreg");
+
+    var syncDb = _environment.AlpmSession.RegisterSyncDatabase("repo-unreg", SigLevel.UseDefault);
+    syncDb.AddServer("https://example.invalid/$repo");
+    var servers = syncDb.Servers;
+    var pkgOpt = syncDb.GetPackage("pkg-unreg");
+    Assert.NotNull(pkgOpt);
+    var pkg = pkgOpt.Value;
+
+    _environment.AlpmSession.UnregisterAllSyncDatabases();
+
+    var dbThrown = Assert.Throws<AlpmLifetimeException>(() => syncDb.Name);
+    Assert.Equal("the sync database repo-unreg", dbThrown.Target);
+    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", dbThrown.InvalidatedBy);
+
+    var pkgThrown = Assert.Throws<AlpmLifetimeException>(() => pkg.Name);
+    Assert.Equal("the sync database repo-unreg", pkgThrown.Target);
+    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", pkgThrown.InvalidatedBy);
+
+    var serversThrown = Assert.Throws<AlpmLifetimeException>(servers.ToArray);
+    Assert.Equal("the server list", serversThrown.Target);
+    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", serversThrown.InvalidatedBy);
+  }
+
+  [Fact]
+  public void UnregisterAllSyncDatabases_LeavesLocalDatabaseLoadedPackagesOptionsAndCallbacksOperational()
+  {
+    Install("orson-unreg-local");
+    var localDb = _environment.AlpmSession.GetLocalDatabase();
+    var localPkgOpt = localDb.GetPackage("orson-unreg-local");
+    Assert.NotNull(localPkgOpt);
+    var localPkg = localPkgOpt.Value;
+    var localCache = localDb.LoadPackageCache();
+
+    using var loadedPkg = _environment.AlpmSession.LoadPackage(Archive("orson-unreg-loaded", depend: "glibc"),
+      full: true, SigLevel.UseDefault);
+    var loadedDepends = loadedPkg.Depends;
+
+    _environment.AlpmSession.Options.Architectures.Add("x86_64");
+    using var archEnumerator = _environment.AlpmSession.Options.Architectures.GetEnumerator();
+    Assert.True(archEnumerator.MoveNext());
+
+    _ = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
+
+    _environment.AlpmSession.UnregisterAllSyncDatabases();
+
+    Assert.Equal("local", localDb.Name);
+    Assert.Equal("orson-unreg-local", localPkg.Name);
+    Assert.Single([.. localCache]);
+
+    Assert.Equal("orson-unreg-loaded", loadedPkg.Name);
+    Assert.Equal("glibc", loadedDepends.ToArray()[0].Name);
+
+    Assert.Equal("x86_64", archEnumerator.Current);
+    Assert.Contains("x86_64", _environment.AlpmSession.Options.Architectures);
+
+    _environment.AlpmSession.Callbacks.EventHandler = _ => { };
+    _environment.AlpmSession.Callbacks.EventHandler = null;
+
+    var reregistered = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
+    Assert.Equal("core", reregistered.Name);
+    Assert.Single([.. _environment.AlpmSession.GetSyncDatabases()]);
   }
 
   [Fact]

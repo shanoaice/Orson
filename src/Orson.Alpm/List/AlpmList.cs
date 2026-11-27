@@ -37,11 +37,20 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
 
   private protected unsafe AlpmList(_alpm_list_t* list, delegate*<void*, Lifetime, T> factory, Lifetime lifetime)
   {
-    ArgumentNullException.ThrowIfNull(lifetime);
     _native = list;
     Factory = factory;
     Lifetime = lifetime.Capture();
   }
+
+  private protected unsafe AlpmList(_alpm_list_t* list, Lifetime lifetime)
+  {
+    _native = list;
+    Factory = null;
+    Lifetime = lifetime.Capture();
+  }
+
+  /// <summary>Materializes one native node payload; subclasses may override to supply state without changing <see cref="Factory" />.</summary>
+  private protected unsafe virtual T CreateElement(void* data) => Factory(data, Lifetime.Domain);
 
   /// <summary>
   /// The only way to obtain the native list pointer. The guard runs here, so a call site cannot hand libalpm a list
@@ -124,7 +133,7 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
         return false;
       }
 
-      _currentItem = _list.Factory(_current->data, _list.Lifetime.Domain);
+      _currentItem = _list.CreateElement(_current->data);
       GC.KeepAlive(_list);
       return true;
     }
@@ -175,7 +184,7 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     var i = 0;
     for (var node = _native; node != null; node = node->next)
     {
-      result[i++] = Factory(node->data, Lifetime.Domain);
+      result[i++] = CreateElement(node->data);
     }
 
     return result;

@@ -78,13 +78,16 @@ public sealed partial class AlpmCallbacks
         case _alpm_question_type_t.ALPM_QUESTION_CONFLICT_PKG:
           if (OnPackageConflict is { } conflictHandler)
           {
-            var conflict = questionT->conflict.conflict;
-            var package1Lifetime =
-              ResolvePackageLifetime(conflict != null ? conflict->package1 : null);
-            var package2Lifetime =
-              ResolvePackageLifetime(conflict != null ? conflict->package2 : null);
-            var question = new PackageConflictQuestion(questionT, package1Lifetime, package2Lifetime);
-            conflictHandler(ref question);
+            // Conflict packages are _alpm_pkg_dup copies freed at the end of _alpm_sync_prepare.
+            var question = new PackageConflictQuestion(questionT, _questionFrameLifetime, _questionFrameLifetime);
+            try
+            {
+              conflictHandler(ref question);
+            }
+            finally
+            {
+              _questionFrameLifetime.Invalidate("the callback returned");
+            }
           }
 
           break;
@@ -153,14 +156,14 @@ public sealed partial class AlpmCallbacks
     if (package == null)
     {
       return _session.CurrentTransaction?.Lifetime
-             ?? _rootLifetime.GetLifetimeTokenForHandle(package, "a package");
+             ?? _rootLifetime.CreateChild("a package");
     }
 
     var packageDatabase = NativeMethods.alpm_pkg_get_db(package);
     if (packageDatabase == null)
     {
       return _session.CurrentTransaction?.Lifetime
-             ?? _rootLifetime.GetLifetimeTokenForHandle(package, "a file-loaded package");
+             ?? _rootLifetime.CreateChild("a file-loaded package");
     }
 
     if (packageDatabase == NativeMethods.alpm_get_localdb(_handle))
@@ -168,9 +171,8 @@ public sealed partial class AlpmCallbacks
       return _session.LocalDatabaseLifetime;
     }
 
-    var dbName = NativeString.FromNative((nint)NativeMethods.alpm_db_get_name(packageDatabase));
-    var target = string.IsNullOrEmpty(dbName) ? "a sync database" : $"the sync database {dbName}";
-    return _rootLifetime.GetLifetimeTokenForHandle(packageDatabase, target);
+    var dbDomain = _session.SyncDatabases.GetOrCreateDomain(packageDatabase);
+    return dbDomain.Facet(LifetimeFacet.PackageCache, dbDomain.Target);
   }
 
   /// <summary>

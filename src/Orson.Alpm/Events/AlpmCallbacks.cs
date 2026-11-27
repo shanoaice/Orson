@@ -167,6 +167,7 @@ public sealed partial class AlpmCallbacks
 
   // Lifetime root and captured stamp to ensure callbacks are not reconfigured after session invalidation
   private readonly RootLifetime _rootLifetime;
+  private readonly ChildLifetime _questionFrameLifetime;
   private readonly LifetimeStamp _stamp;
 
   // Native callback context passed to libalpm as `void* ctx`.
@@ -193,6 +194,7 @@ public sealed partial class AlpmCallbacks
     _handle = alpmHandle;
     _rootLifetime = lifetime;
     _eventLifetime = lifetime.CreateChild("the ALPM event callback");
+    _questionFrameLifetime = lifetime.CreateChild("the ALPM question callback");
     _stamp = lifetime.Capture();
     _ctxHandle = new WeakGCHandle<AlpmCallbacks>(this);
 

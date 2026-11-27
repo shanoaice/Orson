@@ -31,7 +31,7 @@ public abstract unsafe partial class Database
     }
 
     GC.KeepAlive(this);
-    results = NativeListMarshal.MaterializeAndFree(retList, &PackageView.Factory, Lifetime);
+    results = NativeListMarshal.MaterializeAndFree(retList, &PackageView.Factory, CacheLifetime);
     failure = null;
     return true;
   }
@@ -57,7 +57,7 @@ public abstract unsafe partial class Database
       return false;
     }
 
-    cache = AlpmList<PackageView>.Borrow(pkgCache, &PackageView.Factory, Lifetime);
+    cache = AlpmList<PackageView>.Borrow(pkgCache, &PackageView.Factory, CacheLifetime);
     return true;
   }
 
@@ -77,7 +77,7 @@ public abstract unsafe partial class Database
       return false;
     }
 
-    cache = AlpmList<Group>.Borrow(groupCache, &Group.Factory, Lifetime);
+    cache = AlpmList<Group>.Borrow(groupCache, &Group.Factory, CacheLifetime);
     return true;
   }
 

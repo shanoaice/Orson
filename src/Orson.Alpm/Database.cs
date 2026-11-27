@@ -61,11 +61,14 @@ public abstract unsafe partial class Database : INativeWrapper
   private protected _alpm_handle_t* RawHandle => NativeMethods.alpm_db_get_handle(ValidatedPtr);
 
   /// <summary>
-  /// The domain guarding this database and every view issued from it. Registered in the handle's pointer registry
+  /// The domain guarding this database and every view issued from it. Registered in <see cref="SyncDatabaseRegistry" />
   /// (sync databases) or held by a dedicated <see cref="AlpmSession" /> field (the local database, which
   /// <c>alpm_unregister_all_syncdbs</c> never releases).
   /// </summary>
   internal readonly ChildLifetime Lifetime;
+
+  /// <summary>The domain guarding package and group views borrowed from this database's caches.</summary>
+  internal virtual ChildLifetime CacheLifetime => Lifetime;
 
   /// <summary>When this wrapper was created, so <see cref="ThrowIfInvalidated" /> can detect a bump.</summary>
   private LifetimeStamp _stamp;
@@ -86,7 +89,7 @@ public abstract unsafe partial class Database : INativeWrapper
   /// </summary>
   /// <remarks>
   /// <para>
-  /// Use this instead of <see cref="RootLifetime.GetLifetimeTokenForHandle" /> whenever libalpm hands back a package
+  /// Use this instead of <see cref="SyncDatabaseRegistry.GetOrCreateDomain" /> whenever libalpm hands back a package
   /// the caller's own databases own. The registry deduplicates by native pointer, but it only covers databases that were
   /// registered through it: <see cref="AlpmSession.GetLocalDatabase" /> mints its domain directly and never files an entry,
   /// so a registry lookup with the local database's pointer cannot find one and mints a <i>second</i> domain for the same
@@ -109,7 +112,7 @@ public abstract unsafe partial class Database : INativeWrapper
   {
     foreach (var database in databases)
     {
-      if (database.ValidatedPtr == dbPtr) return database.Lifetime;
+      if (database.ValidatedPtr == dbPtr) return database.CacheLifetime;
     }
 
     throw new InvalidOperationException(
@@ -138,7 +141,7 @@ public abstract unsafe partial class Database : INativeWrapper
     using var nameBuf = new Utf8Buffer(name, scratch);
     var pkg = NativeMethods.alpm_db_get_pkg(ValidatedPtr, nameBuf.Ptr);
     if ((nint)pkg == IntPtr.Zero) return null;
-    return new PackageView(pkg, Lifetime);
+    return new PackageView(pkg, CacheLifetime);
   }
 
   /// <summary>Searches this database for packages matching the given patterns.</summary>
@@ -180,7 +183,7 @@ public abstract unsafe partial class Database : INativeWrapper
     using var nameBuf = new Utf8Buffer(name, scratch);
     var group = NativeMethods.alpm_db_get_group(ValidatedPtr, nameBuf.Ptr);
     if ((nint)group == IntPtr.Zero) return null;
-    return new Group(group, Lifetime);
+    return new Group(group, CacheLifetime);
   }
 
   /// <summary>Loads this database's package group cache, or returns the populated in-memory cache.</summary>
@@ -230,8 +233,8 @@ public abstract unsafe partial class Database : INativeWrapper
     }
   }
 
-  /// <summary>Retires all existing views issued from this database while keeping the database wrapper alive.</summary>
-  internal void InvalidateViews(string reason)
+  /// <summary>Retires all existing views issued from this database.</summary>
+  internal virtual void InvalidateViews(string reason)
   {
     Lifetime.Invalidate(reason);
     _stamp = Lifetime.Capture();

@@ -31,10 +31,6 @@ public sealed unsafe class LifetimeTests
   }
 
   [Fact]
-  public void CreateRoot_WithNullOwner_Throws()
-    => Assert.Throws<ArgumentNullException>(() => Lifetime.CreateRoot(null!, "orphan"));
-
-  [Fact]
   public void CreateChild_BelongsToTheRoot_AndAChildCannotCreateChildren()
   {
     var root = Root();
@@ -140,80 +136,100 @@ public sealed unsafe class LifetimeTests
   }
 
   [Fact]
-  public void Registry_ReturnsTheSameDomainForTheSamePointer()
+  public void SyncDatabaseRegistry_ReturnsTheSameDomainForTheSamePointer()
   {
     var owner = Root();
-    var handle = (void*)0x1234; // only ever used as a dictionary key
+    var registry = new SyncDatabaseRegistry(owner);
+    var handle = (Bindings._alpm_db_t*)0x1234; // only ever used as a dictionary key
 
-    var first = owner.GetLifetimeTokenForHandle(handle, "the sync database core");
-    var second = owner.GetLifetimeTokenForHandle(handle, "a differently spelled target");
+    var first = registry.GetOrCreateDomain(handle, "core");
+    var second = registry.GetOrCreateDomain(handle, "different-name");
 
     // Deduplicated: the first registration wins, target text included. Two wrappers for one native
     // database must share a domain, or invalidating one would leave the other's views alive.
     Assert.Same(first, second);
     Assert.Equal("the sync database core", first.Target);
 
-    var other = owner.GetLifetimeTokenForHandle((void*)0x5678, "the sync database extra");
+    var other = registry.GetOrCreateDomain((Bindings._alpm_db_t*)0x5678, "extra");
     Assert.NotSame(first, other);
   }
 
   [Fact]
-  public void ForgetHandle_LetsTheSameAddressGetAFreshDomain()
+  public void SyncDatabaseRegistry_Unregister_RetiresDomainAndCurrentList_AndAllowsAddressReuse()
   {
     var owner = Root();
-    var handle = (void*)0x1234;
+    var registry = new SyncDatabaseRegistry(owner);
+    var handle = (Bindings._alpm_db_t*)0x1234;
 
-    var first = owner.GetLifetimeTokenForHandle(handle, "the sync database core");
-    owner.ForgetHandle(handle);
-    first.Invalidate("Database.Unregister()");
+    var firstDomain = registry.GetOrCreateDomain(handle, "core");
+    var firstListStamp = registry.ListLifetime.Capture();
 
-    var second = owner.GetLifetimeTokenForHandle(handle, "the sync database core");
+    // Simulate another unregister resetting the list domain and a fresh GetSyncDatabases() call.
+    registry.InvalidateList("Database.Unregister()");
+    var secondListStamp = registry.ListLifetime.Capture();
 
-    // The address was re-issued, so a brand-new domain is handed out instead of the retired one -
-    // this is what keeps a re-registration from inheriting a stale identity.
-    Assert.NotSame(first, second);
-    Assert.True(second.IsAlive);
-    second.Capture().ThrowIfStale(); // must not throw
+    registry.Unregister(handle, firstDomain);
+
+    Assert.True(owner.IsAlive);
+    Assert.False(firstDomain.IsAlive);
+    Assert.Throws<AlpmLifetimeException>(firstListStamp.ThrowIfStale);
+    Assert.Throws<AlpmLifetimeException>(secondListStamp.ThrowIfStale);
+
+    var secondDomain = registry.GetOrCreateDomain(handle, "core");
+    Assert.NotSame(firstDomain, secondDomain);
+    Assert.True(secondDomain.IsAlive);
+    secondDomain.Capture().ThrowIfStale();
   }
 
   [Fact]
-  public void InvalidateHandles_RetiresEveryRegisteredDomain_AndClearsTheRegistry()
+  public void SyncDatabaseRegistry_InvalidateAll_RetiresEveryRegisteredDomainAndList_WithoutBumpingRoot()
   {
     var owner = Root();
-    var core = (void*)0x1234;
-    var extra = (void*)0x5678;
-    var coreDomain = owner.GetLifetimeTokenForHandle(core, "the sync database core");
-    var extraDomain = owner.GetLifetimeTokenForHandle(extra, "the sync database extra");
+    var registry = new SyncDatabaseRegistry(owner);
+    var core = (Bindings._alpm_db_t*)0x1234;
+    var extra = (Bindings._alpm_db_t*)0x5678;
+    var coreDomain = registry.GetOrCreateDomain(core, "core");
+    var extraDomain = registry.GetOrCreateDomain(extra, "extra");
+    var listStamp = registry.ListLifetime.Capture();
+    var localDomain = owner.CreateChild("the local database");
     var coreStamp = coreDomain.Capture();
+    var localStamp = localDomain.Capture();
 
-    owner.InvalidateHandles("AlpmSession.UnregisterAllSyncDatabases()");
+    registry.InvalidateAll("AlpmSession.UnregisterAllSyncDatabases()");
 
-    // The sync-database list lives on the handle, so the root is bumped too: the list view has to die
-    // with its entries. Every child stamp dies through the root comparison.
-    Assert.False(owner.IsAlive);
+    // Only the sync-database domains and list domain are retired; the root and unregistered
+    // child domains (such as the local database or option views) stay alive.
+    Assert.True(owner.IsAlive);
+    Assert.Null(owner.InvalidatedBy);
     Assert.False(coreDomain.IsAlive);
     Assert.False(extraDomain.IsAlive);
+    Assert.True(localDomain.IsAlive);
+    localStamp.ThrowIfStale();
 
     var thrown = Assert.Throws<AlpmLifetimeException>(coreStamp.ThrowIfStale);
+    Assert.Equal("the sync database core", thrown.Target);
     Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", thrown.InvalidatedBy);
 
+    var listThrown = Assert.Throws<AlpmLifetimeException>(listStamp.ThrowIfStale);
+    Assert.Equal("the sync database list", listThrown.Target);
+    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", listThrown.InvalidatedBy);
+
     // The registry was cleared, so a recycled address starts over with a live domain.
-    var fresh = owner.GetLifetimeTokenForHandle(core, "the sync database core");
+    var fresh = registry.GetOrCreateDomain(core, "core");
     Assert.NotSame(coreDomain, fresh);
     Assert.Equal(0, fresh.Generation);
   }
 
   [Fact]
-  public void InvalidateHandles_OnAnEmptyRegistry_StillRetiresTheRoot()
+  public void SyncDatabaseRegistry_InvalidateAll_OnAnEmptyRegistry_LeavesTheRootAlive()
   {
     var owner = Root();
+    var registry = new SyncDatabaseRegistry(owner);
 
-    owner.InvalidateHandles("AlpmSession.UnregisterAllSyncDatabases()");
+    registry.InvalidateAll("AlpmSession.UnregisterAllSyncDatabases()");
 
-    // Deliberate change from the token tree: unregistering every sync database alters the handle's own
-    // list, so the handle-level view dies too instead of surviving a change to the list it wraps.
-    Assert.False(owner.IsAlive);
-    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", owner.InvalidatedBy);
+    Assert.True(owner.IsAlive);
+    Assert.Null(owner.InvalidatedBy);
   }
 
   [Fact]

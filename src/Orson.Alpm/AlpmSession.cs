@@ -45,7 +45,6 @@ public sealed partial class AlpmSession : IDisposable
   private readonly LoadedPackageRegistry _loadedPackages = new();
 
   private ChildLifetime? _localDatabaseLifetime;
-  private ChildLifetime? _syncDatabasesLifetime;
 
   private int _disposeStarted;
   private int _disposedFlag;
@@ -55,6 +54,7 @@ public sealed partial class AlpmSession : IDisposable
     _handle = handle;
     RootLifetime = RootLifetime.Create(_handle, "the ALPM handle");
     _handle.OwnDomain(RootLifetime);
+    SyncDatabases = new SyncDatabaseRegistry(RootLifetime);
     Options = new AlpmOptions(_handle, RootLifetime);
     Callbacks = new AlpmCallbacks(this, _handle, RootLifetime);
   }
@@ -221,15 +221,8 @@ public sealed partial class AlpmSession : IDisposable
   /// <summary>The lifetime domain for the local database.</summary>
   internal ChildLifetime LocalDatabaseLifetime => _localDatabaseLifetime ??= RootLifetime.CreateChild("the local database");
 
-  /// <summary>The lifetime domain for the sync database list.</summary>
-  internal ChildLifetime SyncDatabasesLifetime => _syncDatabasesLifetime ??= RootLifetime.CreateChild("the sync database list");
-
-  /// <summary>Retires the sync database list domain, invalidating any views over it.</summary>
-  internal void InvalidateSyncDatabases(string reason)
-  {
-    _syncDatabasesLifetime?.Invalidate(reason);
-    _syncDatabasesLifetime = null;
-  }
+  /// <summary>The registry owning the sync database list domain and per-database domains.</summary>
+  internal SyncDatabaseRegistry SyncDatabases { get; }
 
   /// <summary>The safe handle that owns this instance's libalpm context.</summary>
   /// <remarks>
@@ -357,7 +350,7 @@ public sealed partial class AlpmSession : IDisposable
   {
     ThrowIfDisposed();
     var syncDatabases = NativeMethods.alpm_get_syncdbs(Handle);
-    return AlpmList<SyncDatabase>.Borrow(syncDatabases, &SyncDatabase.Factory, SyncDatabasesLifetime);
+    return new SyncDatabaseList(syncDatabases, SyncDatabases);
   }
 
   /// <summary>Registers a new sync package database on this handle.</summary>
@@ -394,8 +387,7 @@ public sealed partial class AlpmSession : IDisposable
       throw AlpmFailure.Of(Handle, "unregister all sync databases").ToException();
     }
 
-    RootLifetime.InvalidateHandles("AlpmSession.UnregisterAllSyncDatabases()");
-    InvalidateSyncDatabases("AlpmSession.UnregisterAllSyncDatabases()");
+    SyncDatabases.InvalidateAll("AlpmSession.UnregisterAllSyncDatabases()");
   }
 
   /// <summary>Updates the specified synchronization databases from their configured download servers.</summary>
@@ -591,7 +583,7 @@ public sealed partial class AlpmSession : IDisposable
         // wrapper can pass its check while its memory is on the way out.
         RootLifetime.Invalidate("AlpmSession.Dispose()");
         _localDatabaseLifetime = null;
-        InvalidateSyncDatabases("AlpmSession.Dispose()");
+        SyncDatabases.InvalidateAll("AlpmSession.Dispose()");
 
         // Free any undisposed file-loaded packages from this session
         _loadedPackages.Dispose();

@@ -107,13 +107,7 @@ public sealed partial class AlpmSession
       return false;
     }
 
-    var token = RootLifetime.GetLifetimeTokenForHandle(dbPtr, $"the sync database {treename}");
-    database = new SyncDatabase(dbPtr, token, () =>
-    {
-      token.Invalidate("Database.Unregister()");
-      RootLifetime.ForgetHandle(dbPtr);
-      InvalidateSyncDatabases("Database.Unregister()");
-    });
+    database = SyncDatabases.Wrap(dbPtr, treename);
     failure = null;
     return true;
   }

@@ -116,16 +116,11 @@ internal abstract class Lifetime
 }
 
 /// <summary>
-/// A root lifetime domain: belongs to the session (<see cref="AlpmSession" />). Only a root domain can create
-/// child domains or manage handle-registered domains.
+/// A root lifetime domain: belongs to the session (<see cref="AlpmSession" />). Only a root domain can create child
+/// domains.
 /// </summary>
 internal sealed class RootLifetime : Lifetime
 {
-  // Native pointer -> child domain registry, used by root domains only. It deduplicates domains per
-  // native database pointer: two wrappers for the same _alpm_db_t* must share one domain, or
-  // invalidating one would leave the other's views alive.
-  private Dictionary<nint, ChildLifetime>? _handles;
-
   internal static RootLifetime Create(object owner, string target) => new(owner, target);
 
   private RootLifetime(object owner, string target) : base(owner, target)
@@ -141,43 +136,6 @@ internal sealed class RootLifetime : Lifetime
   /// <summary>Creates a child domain: a resource this session can release on its own.</summary>
   /// <param name="target">Human-readable description of the resource, used in exception messages when invalidated.</param>
   internal override ChildLifetime CreateChild(string target) => new(_owner, target, this);
-
-  // ---- Handle Registry (native pointer deduplication) ----
-
-  /// <summary>
-  /// The domain for <paramref name="handle" />, created as a child of this one on first use, so every wrapper for
-  /// the same native pointer shares one domain and one invalidation retires them all.
-  /// </summary>
-  /// <param name="handle">The native pointer or handle to look up or register.</param>
-  /// <param name="target">Human-readable description of the resource, used in exception messages when invalidated.</param>
-  /// <remarks>Must run on the session's thread; see the note on the registry field.</remarks>
-  internal unsafe ChildLifetime GetLifetimeTokenForHandle(void* handle, string target)
-  {
-    _handles ??= [];
-    var key = (nint)handle;
-    if (_handles.TryGetValue(key, out var token)) return token;
-
-    token = CreateChild(target);
-    _handles[key] = token;
-    return token;
-  }
-
-  /// <summary>
-  /// Drops the registry entry for <paramref name="handle" /> after its resource was released, so a later allocation
-  /// at the same address does not inherit a bumped domain.
-  /// </summary>
-  /// <remarks>Must run on the session's thread; see the note on the registry field.</remarks>
-  internal unsafe void ForgetHandle(void* handle) => _handles?.Remove((nint)handle);
-
-  /// <summary>
-  /// Retires every registered child domain and clears the registry, for the call that releases all of them at once
-  /// (<c>alpm_unregister_all_syncdbs</c>).
-  /// </summary>
-  internal void InvalidateHandles(string invalidatedBy)
-  {
-    Invalidate(invalidatedBy);
-    _handles?.Clear();
-  }
 }
 
 /// <summary>
@@ -198,8 +156,11 @@ internal enum LifetimeFacet
   /// <summary>The database's cache-server list (<c>alpm_db_get_cache_servers</c>), released by the cache-server operations.</summary>
   CacheServers = 1,
 
+  /// <summary>The database's package and group caches, released when <c>alpm_db_update</c> clears <c>pkgcache</c>.</summary>
+  PackageCache = 2,
+
   /// <summary>The number of facets. Not a facet itself.</summary>
-  Count = 2,
+  Count = 3,
 }
 
 /// <summary>
