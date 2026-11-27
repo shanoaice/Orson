@@ -188,10 +188,9 @@ public sealed partial class Transaction : IDisposable
   /// </remarks>
   public void AddPackage(PackageView pkg)
   {
-    var packageName = pkg.Name;
     if (!TryAddPackage(pkg, out var failure))
     {
-      throw failure.ToException($"Failed to add package: {packageName}");
+      throw failure.ToException($"Failed to add package: {pkg.Name}");
     }
   }
 
@@ -210,9 +209,8 @@ public sealed partial class Transaction : IDisposable
   /// <exception cref="ObjectDisposedException">The package was already released or handed to a transaction.</exception>
   public PackageView AddPackage(LoadedPackage pkg)
   {
-    var packageName = pkg.Name;
     return !TryAddPackage(pkg, out var view, out var failure)
-      ? throw failure.ToException($"Failed to add package: {packageName}")
+      ? throw failure.ToException($"Failed to add package: {pkg.Name}")
       : view;
   }
 
@@ -221,10 +219,9 @@ public sealed partial class Transaction : IDisposable
   /// <param name="pkg">The package to remove.</param>
   public void RemovePackage(PackageView pkg)
   {
-    var packageName = pkg.Name;
     if (!TryRemovePackage(pkg, out var failure))
     {
-      throw failure.ToException($"Failed to remove package: {packageName}");
+      throw failure.ToException($"Failed to remove package: {pkg.Name}");
     }
   }
 
