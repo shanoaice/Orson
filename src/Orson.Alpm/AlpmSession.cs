@@ -29,7 +29,7 @@ public enum Capability : uint
 /// </summary>
 /// <remarks>
 /// libalpm is not thread-safe, so a session, the databases and transactions that hang off it, and every view they
-/// issue belong to one thread at a time. The rest of the library assumes this contract, and if you violates it, bad things
+/// issue belong to one thread at a time. The rest of the library assumes this contract, and if you violated it, bad things
 /// WILL happen. Concurrent work belongs on other threads that hand results back to the session's thread, and anything that
 /// must cross a thread boundary should be copied out with <see cref="PackageView.ToSnapshot" /> first.
 /// </remarks>
@@ -44,7 +44,6 @@ public sealed partial class AlpmSession : IDisposable
 
   private readonly LoadedPackageRegistry _loadedPackages = new();
 
-  private readonly RootLifetime _lifetime;
   private ChildLifetime? _localDatabaseLifetime;
   private ChildLifetime? _syncDatabasesLifetime;
 
@@ -54,10 +53,10 @@ public sealed partial class AlpmSession : IDisposable
   internal AlpmSession(SafeAlpmHandle handle)
   {
     _handle = handle;
-    _lifetime = RootLifetime.Create(_handle, "the ALPM handle");
-    _handle.OwnDomain(_lifetime);
-    Options = new AlpmOptions(_handle, _lifetime);
-    Callbacks = new AlpmCallbacks(this, _handle, _lifetime);
+    RootLifetime = RootLifetime.Create(_handle, "the ALPM handle");
+    _handle.OwnDomain(RootLifetime);
+    Options = new AlpmOptions(_handle, RootLifetime);
+    Callbacks = new AlpmCallbacks(this, _handle, RootLifetime);
   }
 
   /// <summary>
@@ -217,13 +216,13 @@ public sealed partial class AlpmSession : IDisposable
   /// handle registry all hang off it, and a successful <see cref="Dispose()" /> retires every wrapper and view issued from
   /// this handle in one step.
   /// </summary>
-  internal RootLifetime RootLifetime => _lifetime;
+  internal RootLifetime RootLifetime { get; }
 
   /// <summary>The lifetime domain for the local database.</summary>
-  internal ChildLifetime LocalDatabaseLifetime => _localDatabaseLifetime ??= _lifetime.CreateChild("the local database");
+  internal ChildLifetime LocalDatabaseLifetime => _localDatabaseLifetime ??= RootLifetime.CreateChild("the local database");
 
   /// <summary>The lifetime domain for the sync database list.</summary>
-  internal ChildLifetime SyncDatabasesLifetime => _syncDatabasesLifetime ??= _lifetime.CreateChild("the sync database list");
+  internal ChildLifetime SyncDatabasesLifetime => _syncDatabasesLifetime ??= RootLifetime.CreateChild("the sync database list");
 
   /// <summary>Retires the sync database list domain, invalidating any views over it.</summary>
   internal void InvalidateSyncDatabases(string reason)
@@ -236,9 +235,9 @@ public sealed partial class AlpmSession : IDisposable
   /// <remarks>
   /// Handing this to the <c>[LibraryImport]</c> overloads in <see cref="NativeMethods" /> routes the call through
   /// the runtime's SafeHandle marshaller, which takes a refcount on the handle for the whole duration of the native call and
-  /// releases it afterwards. That is what keeps <c>alpm_release</c> from running underneath an in-flight call, so it
+  /// releases it afterward. That is what keeps <c>alpm_release</c> from running underneath an in-flight call, so it
   /// replaces both the per-call-site <c>GC.KeepAlive</c> sprinkling and the former public raw-handle escape hatch: nothing
-  /// outside this assembly can reach a bare <c>_alpm_handle_t*</c> any more.
+  /// outside this assembly can reach a bare <c>_alpm_handle_t*</c> anymore.
   /// </remarks>
   internal SafeAlpmHandle Handle
   {
@@ -348,7 +347,7 @@ public sealed partial class AlpmSession : IDisposable
       throw new InvalidOperationException("The local database is not available on this handle.");
     }
 
-    _localDatabaseLifetime ??= _lifetime.CreateChild("the local database");
+    _localDatabaseLifetime ??= RootLifetime.CreateChild("the local database");
     return new LocalDatabase(databasePtr, _localDatabaseLifetime);
   }
 
@@ -395,7 +394,7 @@ public sealed partial class AlpmSession : IDisposable
       throw AlpmFailure.Of(Handle, "unregister all sync databases").ToException();
     }
 
-    _lifetime.InvalidateHandles("AlpmSession.UnregisterAllSyncDatabases()");
+    RootLifetime.InvalidateHandles("AlpmSession.UnregisterAllSyncDatabases()");
     InvalidateSyncDatabases("AlpmSession.UnregisterAllSyncDatabases()");
   }
 
@@ -423,16 +422,13 @@ public sealed partial class AlpmSession : IDisposable
     return updated;
   }
 
-  /// <summary>Releases the database lock this session holds.</summary>
+  /// <summary>Releases the database lock this session handle holds.</summary>
   /// <remarks>
   /// <para>
-  /// The lock is not owned by a transaction but by the handle, and libalpm represents it as a pair: an open file
-  /// descriptor on the lock file, and the file itself, created with <c>open(O_CREAT | O_EXCL)</c> — there is no <c>flock</c>
-  /// , so the file's existence <i>is</i> the lock. This method drops both halves in the order libalpm requires: it closes
-  /// the descriptor first, so the handle stops believing it is locked, and unlinks afterwards. Removing the file with
-  /// <see cref="System.IO.File" /> instead leaves the descriptor open, and libalpm then answers every later lock attempt
-  /// with "already locked" — a session that can no longer take the lock it thinks it holds, while other sessions are free to
-  /// create their own.
+  /// The lock is owned by the handle, and libalpm records it as two items: an open file descriptor on the lock file
+  /// and the file itself. This method drops both halves in the order libalpm requires: it closes
+  /// the descriptor first, so the handle stops believing it is locked, and unlinks afterward. Simply removing the file with
+  /// <see cref="System.IO.File" /> instead leaves the descriptor open, and libalpm will still consider the lock to be active.
   /// </para>
   /// <para>
   /// Releasing is meaningful only while this session holds the lock, which is only ever true between
@@ -581,12 +577,6 @@ public sealed partial class AlpmSession : IDisposable
   /// </remarks>
   public void Dispose()
   {
-    Dispose(true);
-    GC.SuppressFinalize(this);
-  }
-
-  private unsafe void Dispose(bool disposing)
-  {
     using (AlpmExecutionLock.Hold())
     {
       if (Interlocked.CompareExchange(ref _disposeStarted, 1, 0) != 0) return;
@@ -599,7 +589,7 @@ public sealed partial class AlpmSession : IDisposable
         // file-loaded packages and alpm_release below that frees the rest. Bumping the root retires
         // every child stamp - including the ones for packages we are about to alpm_pkg_free - so no
         // wrapper can pass its check while its memory is on the way out.
-        _lifetime.Invalidate("AlpmSession.Dispose()");
+        RootLifetime.Invalidate("AlpmSession.Dispose()");
         _localDatabaseLifetime = null;
         InvalidateSyncDatabases("AlpmSession.Dispose()");
 

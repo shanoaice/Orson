@@ -60,7 +60,7 @@ public sealed partial class AlpmSession
 
     _loadedPackages.Register(rawPkg);
 
-    var pkgLifetime = _lifetime.CreateChild("a loaded package");
+    var pkgLifetime = RootLifetime.CreateChild("a loaded package");
     package = new LoadedPackage(_loadedPackages, rawPkg, pkgLifetime);
     failure = null;
     return true;
@@ -107,11 +107,11 @@ public sealed partial class AlpmSession
       return false;
     }
 
-    var token = _lifetime.GetLifetimeTokenForHandle(dbPtr, $"the sync database {treename}");
+    var token = RootLifetime.GetLifetimeTokenForHandle(dbPtr, $"the sync database {treename}");
     database = new SyncDatabase(dbPtr, token, () =>
     {
       token.Invalidate("Database.Unregister()");
-      _lifetime.ForgetHandle(dbPtr);
+      RootLifetime.ForgetHandle(dbPtr);
       InvalidateSyncDatabases("Database.Unregister()");
     });
     failure = null;
