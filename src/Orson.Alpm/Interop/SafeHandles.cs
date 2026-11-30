@@ -10,6 +10,7 @@ namespace Orson.Alpm;
 /// </summary>
 internal sealed unsafe class SafeAlpmHandle : SafeHandleZeroOrMinusOneIsInvalid
 {
+  private readonly long _leaseEpoch;
   private volatile int _releaseResult = -1;
 
   // The session's root lifetime domain, held weakly on purpose. This handle is the only object with a
@@ -24,10 +25,14 @@ internal sealed unsafe class SafeAlpmHandle : SafeHandleZeroOrMinusOneIsInvalid
   {
   }
 
-  internal SafeAlpmHandle(_alpm_handle_t* handle) : base(ownsHandle: true)
+  internal SafeAlpmHandle(_alpm_handle_t* handle, long leaseEpoch) : base(ownsHandle: true)
   {
+    _leaseEpoch = leaseEpoch;
     SetHandle((nint)handle);
   }
+
+  /// <summary>The process lease epoch owned by this handle.</summary>
+  internal long LeaseEpoch => _leaseEpoch;
 
   /// <summary>Attaches the session's root domain so <see cref="ReleaseHandle" /> can retire its stamps.</summary>
   internal void OwnDomain(RootLifetime domain) => _domain = new WeakReference<RootLifetime>(domain);
@@ -65,7 +70,7 @@ internal sealed unsafe class SafeAlpmHandle : SafeHandleZeroOrMinusOneIsInvalid
       }
       finally
       {
-        AlpmSession.ReleaseProcessLeaseInternal();
+        AlpmSession.ReleaseProcessLease(_leaseEpoch);
       }
     }
   }

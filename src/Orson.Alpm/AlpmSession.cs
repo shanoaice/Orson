@@ -35,9 +35,8 @@ public enum Capability : uint
 /// </remarks>
 public sealed partial class AlpmSession : IDisposable
 {
-  private static int s_activeLease;
-  private static uint s_sessionEpoch;
-  private static WeakReference<AlpmSession>? s_current;
+  private static long s_nextEpoch;
+  private static long s_activeEpoch;
 
   // opaque handle to libalpm wrapped in a SafeHandle
   private readonly SafeAlpmHandle _handle;
@@ -72,13 +71,15 @@ public sealed partial class AlpmSession : IDisposable
     return !TryAcquire(root, dbpath, out var session, out var failure) ? throw failure.ToException("Failed to initialize libalpm.") : session;
   }
 
-  internal static void ReleaseProcessLeaseInternal()
+  internal static void ReleaseProcessLease(long epoch)
   {
-    s_current = null;
-    Interlocked.Exchange(ref s_activeLease, 0);
+    if (epoch != 0)
+    {
+      Interlocked.CompareExchange(ref s_activeEpoch, 0, epoch);
+    }
   }
 
-  private static unsafe bool TryInitializeHandle(string root, string dbpath,
+  private static unsafe bool TryInitializeHandle(string root, string dbpath, long leaseEpoch,
     [NotNullWhen(true)] out SafeAlpmHandle? handle,
     [NotNullWhen(false)] out AlpmFailure? failure)
   {
@@ -115,7 +116,7 @@ public sealed partial class AlpmSession : IDisposable
       }
 
       NativeMemory.Free(initializeErrno);
-      handle = new SafeAlpmHandle(rawHandle);
+      handle = new SafeAlpmHandle(rawHandle, leaseEpoch);
       failure = null;
       return true;
     }
@@ -539,37 +540,31 @@ public sealed partial class AlpmSession : IDisposable
     {
       if (Interlocked.CompareExchange(ref _disposeStarted, 1, 0) != 0) return;
 
-      try
+      CurrentTransaction?.Dispose();
+
+      // Retire the whole tree in one step before anything is freed: the sweep below releases the
+      // file-loaded packages and alpm_release below that frees the rest. Bumping the root retires
+      // every child stamp - including the ones for packages we are about to alpm_pkg_free - so no
+      // wrapper can pass its check while its memory is on the way out.
+      RootLifetime.Invalidate("AlpmSession.Dispose()");
+      _localDatabaseLifetime = null;
+      SyncDatabases.InvalidateAll("AlpmSession.Dispose()");
+
+      // Free any undisposed file-loaded packages from this session
+      _loadedPackages.Dispose();
+
+      // Release the native library handle. SafeAlpmHandle.ReleaseHandle calls alpm_release and
+      // releases the handle's lease epoch afterwards.
+      _handle.Dispose();
+
+      // Only after alpm_release has succeeded and native code will no longer call back,
+      // dispose the callback context GCHandle.
+      if (_handle.ReleaseSucceeded)
       {
-        CurrentTransaction?.Dispose();
-
-        // Retire the whole tree in one step before anything is freed: the sweep below releases the
-        // file-loaded packages and alpm_release below that frees the rest. Bumping the root retires
-        // every child stamp - including the ones for packages we are about to alpm_pkg_free - so no
-        // wrapper can pass its check while its memory is on the way out.
-        RootLifetime.Invalidate("AlpmSession.Dispose()");
-        _localDatabaseLifetime = null;
-        SyncDatabases.InvalidateAll("AlpmSession.Dispose()");
-
-        // Free any undisposed file-loaded packages from this session
-        _loadedPackages.Dispose();
-
-        // Release the native library handle. SafeAlpmHandle.ReleaseHandle calls alpm_release.
-        _handle.Dispose();
-
-        // Only after alpm_release has succeeded and native code will no longer call back,
-        // dispose the callback context GCHandle.
-        if (_handle.ReleaseSucceeded)
-        {
-          Callbacks.Dispose();
-        }
-
-        Volatile.Write(ref _disposedFlag, 1);
+        Callbacks.Dispose();
       }
-      finally
-      {
-        ReleaseProcessLeaseInternal();
-      }
+
+      Volatile.Write(ref _disposedFlag, 1);
     }
   }
 }

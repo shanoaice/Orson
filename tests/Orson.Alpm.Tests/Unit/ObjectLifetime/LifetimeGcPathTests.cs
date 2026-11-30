@@ -64,7 +64,6 @@ public sealed class LifetimeGcPathTests
     finally
     {
       capturedHandle?.Dispose();
-      AlpmSession.ReleaseProcessLeaseInternal();
       if (capturedWorkspace != null) DeleteWorkspace(capturedWorkspace);
     }
   }
@@ -81,13 +80,16 @@ public sealed class LifetimeGcPathTests
       CollectEverything();
 
       // Nothing holds the session, so its SafeAlpmHandle was finalized: ReleaseHandle retired the root
-      // domain and then ran alpm_release. Reaching this line without an exception is part of the
-      // assertion - it means the release path ran to completion outside a orson-thread call.
+      // domain, ran alpm_release, and released the process lease without any manual reset.
       Assert.False(session.IsAlive, "the session should have been collected");
+
+      using var reacquired = AlpmSession.Acquire(
+        Path.Combine(capturedWorkspace, "root"),
+        Path.Combine(capturedWorkspace, "var", "lib", "pacman"));
+      Assert.False(reacquired.Disposed);
     }
     finally
     {
-      AlpmSession.ReleaseProcessLeaseInternal();
       if (capturedWorkspace != null) DeleteWorkspace(capturedWorkspace);
     }
   }

@@ -1,3 +1,6 @@
+using Orson.Alpm.Bindings;
+using Orson.Alpm.Tests.Fixtures;
+
 namespace Orson.Alpm.Tests.Unit.Session;
 
 /// <summary>
@@ -93,5 +96,59 @@ public sealed class SessionAcquireTests : IDisposable
 
     using var recovered = AlpmSession.Acquire(_root, _dbpath);
     Assert.False(recovered.Disposed);
+  }
+
+  [Fact]
+  public void ReleaseProcessLease_WithStaleOrMismatchedEpoch_DoesNotReleaseActiveLease()
+  {
+    var first = AlpmSession.Acquire(_root, _dbpath);
+    var staleEpoch = first.Handle.LeaseEpoch;
+    first.Dispose();
+
+    using var second = AlpmSession.Acquire(_root, _dbpath);
+    Assert.True(second.Handle.LeaseEpoch > staleEpoch);
+
+    AlpmSession.ReleaseProcessLease(0);
+    AlpmSession.ReleaseProcessLease(staleEpoch);
+    AlpmSession.ReleaseProcessLease(second.Handle.LeaseEpoch + 1);
+
+    Assert.Throws<InvalidOperationException>(() => AlpmSession.Acquire(_root, _dbpath));
+    second.Dispose();
+
+    using var third = AlpmSession.Acquire(_root, _dbpath);
+    Assert.False(third.Disposed);
+  }
+
+  [Fact]
+  public void Dispose_WhenTransactionReleaseThrows_KeepsLeaseHeldUntilHandleDisposes()
+  {
+    var session = AlpmSession.Acquire(_root, _dbpath);
+    var handle = session.Handle;
+    try
+    {
+      var pkgDir = Path.Combine(_tempRoot, "pkgs");
+      Directory.CreateDirectory(pkgDir);
+      var pkgPath = PackageArchive.Create(pkgDir, "orson-lease-tx-fail");
+      using var loaded = session.LoadPackage(pkgPath, full: true, SigLevel.UseDefault);
+
+      var tx = session.BeginTransaction();
+      tx.AddPackage(loaded);
+      tx.Prepare();
+      tx.Commit();
+
+      // Force native release ahead of Transaction.Dispose so session.Dispose() aborts before _handle.Dispose().
+      Assert.Equal(0, NativeMethods.alpm_trans_release(handle));
+
+      Assert.Throws<AlpmTransactionException>(() => session.Dispose());
+      Assert.False(handle.IsClosed);
+      Assert.Throws<InvalidOperationException>(() => AlpmSession.Acquire(_root, _dbpath));
+    }
+    finally
+    {
+      handle.Dispose();
+    }
+
+    using var reacquired = AlpmSession.Acquire(_root, _dbpath);
+    Assert.False(reacquired.Disposed);
   }
 }

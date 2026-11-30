@@ -70,14 +70,15 @@ In libalpm, read-only operations perform hidden writes:
 ## 3. The Exclusive Process Lease (`AlpmSession.Acquire`)
 
 Multiple concurrent sessions cannot operate safely within one process.
-Therefore, `AlpmSession` constructors are internal.
+Therefore, `AlpmSession` constructors are private.
 Callers must acquire the session through `AlpmSession.Acquire(root, dbpath)` (or the internal `AlpmSession.TryAcquire` seam).
 
-`AlpmSession.TryAcquire` (wrapped by `AlpmSession.Acquire`) enforces an exclusive process lease:
-- It uses `Interlocked.CompareExchange(ref s_activeLease, 1, 0) == 0`.
+`AlpmSession.TryAcquire` (wrapped by `AlpmSession.Acquire`) enforces an exclusive process lease with a 64-bit epoch token:
+- It guards with `Volatile.Read(ref s_activeEpoch) != 0`, allocates a monotonic epoch (`Interlocked.Increment(ref s_nextEpoch)`), and claims ownership with `Interlocked.CompareExchange(ref s_activeEpoch, epoch, 0) == 0`.
 - Only one live session can exist at any time.
 - If a caller requests a second session while a lease is active, `Acquire` and `TryAcquire` throw `InvalidOperationException`.
-- When the session is disposed, `AlpmSession.ReleaseProcessLeaseInternal()` resets `s_activeLease` to `0`.
+- Once `SafeAlpmHandle` is created, the handle owns its `_leaseEpoch`.
+- `SafeAlpmHandle.ReleaseHandle()` releases the lease after `alpm_release` via `AlpmSession.ReleaseProcessLease(_leaseEpoch)` (`Interlocked.CompareExchange(ref s_activeEpoch, 0, epoch)`).
 - Stale instances cannot release a lease owned by a newer session epoch.
 
 ## 4. Boundary Synchronization (`AlpmExecutionLock`)
@@ -91,7 +92,7 @@ Finalizers and background cleanup can run concurrently with user code.
 - It exposes `Enter()`, `Exit()`, and `Hold()`.
 - `Hold()` returns a `readonly ref struct Scope` for `using` statements.
 - `AlpmSession.TryInitializeHandle` holds `AlpmExecutionLock.Hold()` during initialization.
-- `AlpmSession.Dispose(bool disposing)` holds `AlpmExecutionLock.Hold()` during teardown.
+- `AlpmSession.Dispose()` holds `AlpmExecutionLock.Hold()` during teardown.
 - `SafeAlpmHandle.ReleaseHandle()` holds `AlpmExecutionLock.Hold()` during native destruction.
 
 This lock prevents asynchronous finalization while native initialization or calls execute.

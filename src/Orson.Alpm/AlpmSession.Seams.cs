@@ -20,35 +20,42 @@ public sealed partial class AlpmSession
     ArgumentNullException.ThrowIfNull(root);
     ArgumentNullException.ThrowIfNull(dbpath);
 
-    if (Interlocked.CompareExchange(ref s_activeLease, 1, 0) != 0)
+    if (Volatile.Read(ref s_activeEpoch) != 0)
+    {
+      throw new InvalidOperationException(
+        "An active AlpmSession already exists in this process. Only one session may be active at a time.");
+    }
+
+    var epoch = Interlocked.Increment(ref s_nextEpoch);
+    if (Interlocked.CompareExchange(ref s_activeEpoch, epoch, 0) != 0)
     {
       throw new InvalidOperationException(
         "An active AlpmSession already exists in this process. Only one session may be active at a time.");
     }
 
     SafeAlpmHandle? handle = null;
-    var releaseLease = true;
+    var ownsEpoch = true;
     try
     {
-      if (!TryInitializeHandle(root, dbpath, out handle, out failure))
+      if (!TryInitializeHandle(root, dbpath, epoch, out handle, out failure))
       {
         session = null;
         return false;
       }
 
+      // SafeAlpmHandle owns the epoch token from construction onward and releases it in ReleaseHandle.
+      ownsEpoch = false;
+
       session = new AlpmSession(handle);
       handle = null;
-      s_current = new WeakReference<AlpmSession>(session);
-      s_sessionEpoch++;
-      releaseLease = false;
       return true;
     }
     finally
     {
       handle?.Dispose();
-      if (releaseLease)
+      if (ownsEpoch)
       {
-        ReleaseProcessLeaseInternal();
+        ReleaseProcessLease(epoch);
       }
     }
   }
