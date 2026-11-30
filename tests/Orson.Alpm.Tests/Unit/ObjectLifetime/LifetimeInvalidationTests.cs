@@ -43,14 +43,22 @@ public sealed class LifetimeInvalidationTests : IDisposable
     var depends = pkg.Depends;
     var copied = depends.ToArray();
     Assert.Equal("glibc", copied[0].Name);
+    var viewBeforeDispose = pkg.View;
 
     pkg.Dispose();
 
     // The wrapper itself reports retirement through ObjectDisposedException (its flag wins)...
     Assert.Throws<ObjectDisposedException>(() => pkg.Name);
+    Assert.Throws<ObjectDisposedException>(() => pkg.View);
+    Assert.Throws<ObjectDisposedException>(() => (PackageView)pkg);
+    Assert.Throws<ObjectDisposedException>(() => pkg.ToSnapshot());
 
-    // ...while the borrowed list, which carries the package's root token, reports the release
-    // through AlpmLifetimeException instead of reading the freed dependency list.
+    // ...while a view or borrowed list issued before Dispose reports the release
+    // through AlpmLifetimeException instead of reading the freed native memory.
+    var viewThrown = Assert.Throws<AlpmLifetimeException>(() => viewBeforeDispose.Name);
+    Assert.Equal("a loaded package", viewThrown.Target);
+    Assert.Equal("LoadedPackage.Dispose()", viewThrown.InvalidatedBy);
+
     var thrown = Assert.Throws<AlpmLifetimeException>(depends.ToArray);
     Assert.Equal("a loaded package", thrown.Target);
     Assert.Equal("LoadedPackage.Dispose()", thrown.InvalidatedBy);
@@ -73,6 +81,9 @@ public sealed class LifetimeInvalidationTests : IDisposable
     // The wrapper is inert with the hand-over's own reason...
     Assert.False(pkg.OwnsPackage);
     Assert.Throws<ObjectDisposedException>(() => pkg.Name);
+    Assert.Throws<ObjectDisposedException>(() => pkg.View);
+    Assert.Throws<ObjectDisposedException>(() => (PackageView)pkg);
+    Assert.Throws<ObjectDisposedException>(() => pkg.ToSnapshot());
 
     // ...and the view handed back is now guarded by the transaction: committing or releasing
     // the transaction retires it.

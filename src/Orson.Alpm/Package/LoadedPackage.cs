@@ -11,6 +11,7 @@ public sealed unsafe class LoadedPackage : IDisposable, IPackageMetadata
 {
   private readonly LoadedPackageRegistry _registry;
   private readonly ChildLifetime _lifetime;
+  private readonly PackageView _view;
   private nint _rawPackage;
 
   internal LoadedPackage(LoadedPackageRegistry registry, _alpm_pkg_t* backingStruct, ChildLifetime lifetime)
@@ -18,11 +19,18 @@ public sealed unsafe class LoadedPackage : IDisposable, IPackageMetadata
     _registry = registry ?? throw new ArgumentNullException(nameof(registry));
     _rawPackage = (nint)backingStruct;
     _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
-    View = new PackageView(backingStruct, lifetime);
+    _view = new PackageView(backingStruct, lifetime);
   }
 
   /// <summary>Gets a live, borrowed <see cref="PackageView" /> of this package.</summary>
-  public PackageView View { get; }
+  public PackageView View
+  {
+    get
+    {
+      ThrowIfNotOwned();
+      return _view;
+    }
+  }
 
   /// <summary>Implicitly converts a <see cref="LoadedPackage" /> to a <see cref="PackageView" />.</summary>
   public static implicit operator PackageView(LoadedPackage pkg)
@@ -79,103 +87,103 @@ public sealed unsafe class LoadedPackage : IDisposable, IPackageMetadata
 
   // IPackageMetadata delegation
   /// <inheritdoc />
-  public string Name { get { ThrowIfNotOwned(); return View.Name; } }
+  public string Name { get { ThrowIfNotOwned(); return _view.Name; } }
   /// <inheritdoc />
-  public PackageVersion Version { get { ThrowIfNotOwned(); return View.Version; } }
+  public PackageVersion Version { get { ThrowIfNotOwned(); return _view.Version; } }
   /// <inheritdoc />
-  public string? Filename { get { ThrowIfNotOwned(); return View.Filename; } }
+  public string? Filename { get { ThrowIfNotOwned(); return _view.Filename; } }
   /// <inheritdoc />
-  public string? Base { get { ThrowIfNotOwned(); return View.Base; } }
+  public string? Base { get { ThrowIfNotOwned(); return _view.Base; } }
   /// <inheritdoc />
-  public string? Description { get { ThrowIfNotOwned(); return View.Description; } }
+  public string? Description { get { ThrowIfNotOwned(); return _view.Description; } }
   /// <inheritdoc />
-  public string? Url { get { ThrowIfNotOwned(); return View.Url; } }
+  public string? Url { get { ThrowIfNotOwned(); return _view.Url; } }
   /// <inheritdoc />
-  public DateTimeOffset BuildDate { get { ThrowIfNotOwned(); return View.BuildDate; } }
+  public DateTimeOffset BuildDate { get { ThrowIfNotOwned(); return _view.BuildDate; } }
   /// <inheritdoc />
-  public DateTimeOffset? InstallDate { get { ThrowIfNotOwned(); return View.InstallDate; } }
+  public DateTimeOffset? InstallDate { get { ThrowIfNotOwned(); return _view.InstallDate; } }
   /// <inheritdoc />
-  public string? Packager { get { ThrowIfNotOwned(); return View.Packager; } }
+  public string? Packager { get { ThrowIfNotOwned(); return _view.Packager; } }
   /// <inheritdoc />
-  public string? Md5Sum { get { ThrowIfNotOwned(); return View.Md5Sum; } }
+  public string? Md5Sum { get { ThrowIfNotOwned(); return _view.Md5Sum; } }
   /// <inheritdoc />
-  public string? Sha256Sum { get { ThrowIfNotOwned(); return View.Sha256Sum; } }
+  public string? Sha256Sum { get { ThrowIfNotOwned(); return _view.Sha256Sum; } }
   /// <inheritdoc />
-  public string? Architecture { get { ThrowIfNotOwned(); return View.Architecture; } }
+  public string? Architecture { get { ThrowIfNotOwned(); return _view.Architecture; } }
   /// <inheritdoc />
-  public long Size { get { ThrowIfNotOwned(); return View.Size; } }
+  public long Size { get { ThrowIfNotOwned(); return _view.Size; } }
   /// <inheritdoc />
-  public long InstalledSize { get { ThrowIfNotOwned(); return View.InstalledSize; } }
+  public long InstalledSize { get { ThrowIfNotOwned(); return _view.InstalledSize; } }
   /// <inheritdoc />
-  public long DownloadSize { get { ThrowIfNotOwned(); return View.DownloadSize; } }
+  public long DownloadSize { get { ThrowIfNotOwned(); return _view.DownloadSize; } }
   /// <inheritdoc />
-  public PackageOrigin Origin { get { ThrowIfNotOwned(); return View.Origin; } }
+  public PackageOrigin Origin { get { ThrowIfNotOwned(); return _view.Origin; } }
   /// <inheritdoc />
-  public PackageReason Reason { get { ThrowIfNotOwned(); return View.Reason; } }
+  public PackageReason Reason { get { ThrowIfNotOwned(); return _view.Reason; } }
   /// <inheritdoc />
-  public PackageValidation Validation { get { ThrowIfNotOwned(); return View.Validation; } }
+  public PackageValidation Validation { get { ThrowIfNotOwned(); return _view.Validation; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<string> Licenses { get { ThrowIfNotOwned(); return View.Licenses; } }
+  public IReadOnlyCollection<string> Licenses { get { ThrowIfNotOwned(); return _view.Licenses; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<string> Groups { get { ThrowIfNotOwned(); return View.Groups; } }
+  public IReadOnlyCollection<string> Groups { get { ThrowIfNotOwned(); return _view.Groups; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> Depends { get { ThrowIfNotOwned(); return View.Depends; } }
+  public IReadOnlyCollection<Dependency> Depends { get { ThrowIfNotOwned(); return _view.Depends; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> OptionalDepends { get { ThrowIfNotOwned(); return View.OptionalDepends; } }
+  public IReadOnlyCollection<Dependency> OptionalDepends { get { ThrowIfNotOwned(); return _view.OptionalDepends; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> CheckDepends { get { ThrowIfNotOwned(); return View.CheckDepends; } }
+  public IReadOnlyCollection<Dependency> CheckDepends { get { ThrowIfNotOwned(); return _view.CheckDepends; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> MakeDepends { get { ThrowIfNotOwned(); return View.MakeDepends; } }
+  public IReadOnlyCollection<Dependency> MakeDepends { get { ThrowIfNotOwned(); return _view.MakeDepends; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> Conflicts { get { ThrowIfNotOwned(); return View.Conflicts; } }
+  public IReadOnlyCollection<Dependency> Conflicts { get { ThrowIfNotOwned(); return _view.Conflicts; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> Provides { get { ThrowIfNotOwned(); return View.Provides; } }
+  public IReadOnlyCollection<Dependency> Provides { get { ThrowIfNotOwned(); return _view.Provides; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<Dependency> Replaces { get { ThrowIfNotOwned(); return View.Replaces; } }
+  public IReadOnlyCollection<Dependency> Replaces { get { ThrowIfNotOwned(); return _view.Replaces; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<PackageFile>? Files { get { ThrowIfNotOwned(); return View.Files; } }
+  public IReadOnlyCollection<PackageFile>? Files { get { ThrowIfNotOwned(); return _view.Files; } }
   /// <inheritdoc />
-  public IReadOnlyCollection<BackupEntry>? BackupFiles { get { ThrowIfNotOwned(); return View.BackupFiles; } }
+  public IReadOnlyCollection<BackupEntry>? BackupFiles { get { ThrowIfNotOwned(); return _view.BackupFiles; } }
   /// <inheritdoc />
-  public bool HasScriptlet { get { ThrowIfNotOwned(); return View.HasScriptlet; } }
+  public bool HasScriptlet { get { ThrowIfNotOwned(); return _view.HasScriptlet; } }
   /// <inheritdoc />
-  public string? Base64Signature { get { ThrowIfNotOwned(); return View.Base64Signature; } }
+  public string? Base64Signature { get { ThrowIfNotOwned(); return _view.Base64Signature; } }
 
   // Strongly typed view collections & inspections
   /// <summary>The files contained in this package.</summary>
-  public FileList PackageFiles { get { ThrowIfNotOwned(); return View.Files; } }
+  public FileList PackageFiles { get { ThrowIfNotOwned(); return _view.Files; } }
   /// <summary>The backup entries contained in this package.</summary>
-  public AlpmList<BackupEntry> PackageBackupFiles { get { ThrowIfNotOwned(); return View.BackupFiles; } }
+  public AlpmList<BackupEntry> PackageBackupFiles { get { ThrowIfNotOwned(); return _view.BackupFiles; } }
   /// <summary>The licenses declared by this package.</summary>
-  public AlpmStringList PackageLicenses { get { ThrowIfNotOwned(); return View.Licenses; } }
+  public AlpmStringList PackageLicenses { get { ThrowIfNotOwned(); return _view.Licenses; } }
   /// <summary>The groups this package belongs to.</summary>
-  public AlpmStringList PackageGroups { get { ThrowIfNotOwned(); return View.Groups; } }
+  public AlpmStringList PackageGroups { get { ThrowIfNotOwned(); return _view.Groups; } }
 
   /// <summary>Checks whether the MD5 checksum matches.</summary>
-  public bool CheckMd5Sum() { ThrowIfNotOwned(); return View.CheckMd5Sum(); }
+  public bool CheckMd5Sum() { ThrowIfNotOwned(); return _view.CheckMd5Sum(); }
   internal bool TryCheckMd5Sum(out bool matches, [NotNullWhen(false)] out AlpmFailure? failure)
   {
     ThrowIfNotOwned();
-    return View.TryCheckMd5Sum(out matches, out failure);
+    return _view.TryCheckMd5Sum(out matches, out failure);
   }
 
   /// <summary>Whether this package is ignored by configuration.</summary>
-  public bool ShouldIgnore() { ThrowIfNotOwned(); return View.ShouldIgnore(); }
+  public bool ShouldIgnore() { ThrowIfNotOwned(); return _view.ShouldIgnore(); }
   /// <summary>Retrieves the raw signature bytes if present.</summary>
-  public ReadOnlyMemory<byte>? GetSignature() { ThrowIfNotOwned(); return View.GetSignature(); }
+  public ReadOnlyMemory<byte>? GetSignature() { ThrowIfNotOwned(); return _view.GetSignature(); }
   /// <summary>Retrieves packages requiring this package.</summary>
-  public IReadOnlyList<string> GetRequiredBy() { ThrowIfNotOwned(); return View.GetRequiredBy(); }
+  public IReadOnlyList<string> GetRequiredBy() { ThrowIfNotOwned(); return _view.GetRequiredBy(); }
   /// <summary>Retrieves packages for which this package is optional.</summary>
-  public IReadOnlyList<string> GetOptionalFor() { ThrowIfNotOwned(); return View.GetOptionalFor(); }
+  public IReadOnlyList<string> GetOptionalFor() { ThrowIfNotOwned(); return _view.GetOptionalFor(); }
   /// <summary>Creates a snapshot of this package's metadata.</summary>
-  public PackageSnapshot ToSnapshot(bool includeFiles = false) { ThrowIfNotOwned(); return View.ToSnapshot(includeFiles); }
+  public PackageSnapshot ToSnapshot(bool includeFiles = false) { ThrowIfNotOwned(); return _view.ToSnapshot(includeFiles); }
   /// <summary>Reads the full changelog text.</summary>
-  public string? ReadChangelog() { ThrowIfNotOwned(); return View.ReadChangelog(); }
+  public string? ReadChangelog() { ThrowIfNotOwned(); return _view.ReadChangelog(); }
   /// <summary>Tries copying changelog bytes to destination.</summary>
-  public bool TryCopyChangelogTo(Stream destination) { ThrowIfNotOwned(); return View.TryCopyChangelogTo(destination); }
+  public bool TryCopyChangelogTo(Stream destination) { ThrowIfNotOwned(); return _view.TryCopyChangelogTo(destination); }
   /// <summary>Copies changelog bytes to destination stream.</summary>
-  public void CopyChangelogTo(Stream destination) { ThrowIfNotOwned(); View.CopyChangelogTo(destination); }
-  internal Stream? OpenChangelogStream() { ThrowIfNotOwned(); return View.OpenChangelogStream(); }
+  public void CopyChangelogTo(Stream destination) { ThrowIfNotOwned(); _view.CopyChangelogTo(destination); }
+  internal Stream? OpenChangelogStream() { ThrowIfNotOwned(); return _view.OpenChangelogStream(); }
   /// <summary>Reads mtree entries from the package archive.</summary>
-  public IReadOnlyList<MtreeEntry>? GetMtreeEntries() { ThrowIfNotOwned(); return View.GetMtreeEntries(); }
+  public IReadOnlyList<MtreeEntry>? GetMtreeEntries() { ThrowIfNotOwned(); return _view.GetMtreeEntries(); }
 }
