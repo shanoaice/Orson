@@ -2,6 +2,14 @@ use std::env;
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-env-changed=ORSON_ALPM_BUILD_ENV");
+    if env::var("ORSON_ALPM_BUILD_ENV").as_deref() != Ok("container") {
+        return Err(
+            "libalpm-sys-cs binding generation requires ORSON_ALPM_BUILD_ENV=container; run scripts/generate-bindings-in-container.sh instead."
+                .into(),
+        );
+    }
+
     // using bindgen, generate binding code
     #[allow(dead_code)]
     #[allow(unused_variables)]

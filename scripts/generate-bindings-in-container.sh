@@ -26,5 +26,5 @@ fi
 # target/ is shared with host builds, the script can be marked fresh while the
 # generated bindings hold symbols from the host's libalpm. Clean the package so
 # build.rs always regenerates them from the container's canonical header.
-"$runtime" run --rm -v "$repo_root:/workspace:Z" -w /workspace "$image" \
+"$runtime" run --rm -e ORSON_ALPM_BUILD_ENV=container -v "$repo_root:/workspace:Z" -w /workspace "$image" \
   sh -c 'cargo clean -p libalpm-sys-cs && exec cargo build -p libalpm-sys-cs "$@"' sh "$@"
