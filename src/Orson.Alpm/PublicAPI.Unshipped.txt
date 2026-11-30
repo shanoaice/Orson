@@ -181,10 +181,6 @@ Orson.Alpm.PackageConflictQuestion.Remove.get -> bool
 Orson.Alpm.PackageConflictQuestion.Remove.set -> void
 Orson.Alpm.PackageSnapshot.Architecture.get -> string?
 Orson.Alpm.PackageSnapshot.BackupFiles.get -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.BackupEntry!>?
-Orson.Alpm.PackageSnapshot.PackageSnapshot(Orson.Alpm.LoadedPackage! package) -> void
-Orson.Alpm.PackageSnapshot.PackageSnapshot(Orson.Alpm.LoadedPackage! package, bool includeFiles) -> void
-Orson.Alpm.PackageSnapshot.PackageSnapshot(Orson.Alpm.PackageView package) -> void
-Orson.Alpm.PackageSnapshot.PackageSnapshot(Orson.Alpm.PackageView package, bool includeFiles) -> void
 Orson.Alpm.PackageSnapshot.Version.get -> Orson.Alpm.PackageVersion
 Orson.Alpm.PackageVersion.CompareTo(object? obj) -> int
 Orson.Alpm.PackageVersion.CompareTo(Orson.Alpm.PackageVersion other) -> int

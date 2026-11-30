@@ -1,8 +1,8 @@
 namespace Orson.Alpm;
 
 /// <summary>
-/// A detached copy of the metadata a <see cref="PackageView" /> reads, made by
-/// <see cref="PackageView.ToSnapshot" />.
+/// A detached copy of the metadata a <see cref="PackageView" /> or <see cref="LoadedPackage" /> reads, made by
+/// <see cref="PackageView.ToSnapshot" /> or <see cref="LoadedPackage.ToSnapshot" />.
 /// </summary>
 /// <remarks>
 /// A <see cref="PackageView" /> is a view over memory libalpm owns, so it stops being safe to read as soon as the
@@ -18,15 +18,10 @@ namespace Orson.Alpm;
 public sealed class PackageSnapshot : IPackageMetadata
 {
   /// <summary>
-  /// Copies <paramref name="package" /> without files. Prefer <see cref="PackageView.ToSnapshot" />.
-  /// </summary>
-  public PackageSnapshot(PackageView package) : this(package, includeFiles: false) { }
-
-  /// <summary>
   /// Copies <paramref name="package" />; when <paramref name="includeFiles" /> is set, the file list and backup entries
-  /// are copied too. Prefer <see cref="PackageView.ToSnapshot" />.
+  /// are copied too.
   /// </summary>
-  public PackageSnapshot(PackageView package, bool includeFiles)
+  internal PackageSnapshot(PackageView package, bool includeFiles)
   {
     Name = package.Name;
     Version = package.Version;
@@ -68,15 +63,6 @@ public sealed class PackageSnapshot : IPackageMetadata
       Files = null;
       BackupFiles = null;
     }
-  }
-
-  /// <summary>Copies <paramref name="package" /> from an owning <see cref="LoadedPackage" /> without files.</summary>
-  public PackageSnapshot(LoadedPackage package) : this(package, includeFiles: false) { }
-
-  /// <summary>Copies <paramref name="package" /> from an owning <see cref="LoadedPackage" />.</summary>
-  public PackageSnapshot(LoadedPackage package, bool includeFiles)
-    : this((package ?? throw new ArgumentNullException(nameof(package))).View, includeFiles)
-  {
   }
 
   /// <summary>Gets the package name.</summary>
