@@ -344,6 +344,58 @@ public sealed unsafe class QuestionDispatchTests : IDisposable
     Assert.IsType<NotImplementedException>(observed);
   }
 
+  [Fact]
+  public void Dispatch_PackageConflict_NestedCallback_IsolatesOuterFrame()
+  {
+    using var pkg1 = Load("orson-nested-conflict-1", file: "usr/bin/probe1");
+    using var pkg2 = Load("orson-nested-conflict-2", file: "usr/bin/probe2");
+
+    var nativeConflict = new _alpm_conflict_t
+    {
+      package1 = pkg1.BackingStruct,
+      package2 = pkg2.BackingStruct,
+      reason = null
+    };
+    var native = new _alpm_question_t
+    {
+      type_ = _alpm_question_type_t.ALPM_QUESTION_CONFLICT_PKG
+    };
+    native.conflict.conflict = &nativeConflict;
+    native.conflict.remove = 0;
+
+    PackageView? outer = null;
+    PackageView? inner = null;
+    var depth = 0;
+    var address = (nint)(&native);
+
+    Callbacks.OnPackageConflict = (ref q) =>
+    {
+      if (depth++ == 0)
+      {
+        outer = q.Package1;
+        Assert.Equal("orson-nested-conflict-1", outer.Value.Name);
+
+        QuestionCb(QuestionCtx, (_alpm_question_t*)address);
+
+        Assert.Equal("orson-nested-conflict-1", outer.Value.Name);
+      }
+      else
+      {
+        inner = q.Package2;
+        Assert.Equal("orson-nested-conflict-2", inner.Value.Name);
+      }
+    };
+
+    QuestionCb(QuestionCtx, &native);
+
+    Assert.NotNull(outer);
+    Assert.NotNull(inner);
+    var outerThrown = Assert.Throws<AlpmLifetimeException>(() => outer.Value.Name);
+    Assert.Equal("the ALPM question callback", outerThrown.Target);
+    var innerThrown = Assert.Throws<AlpmLifetimeException>(() => inner.Value.Name);
+    Assert.Equal("a nested ALPM question callback", innerThrown.Target);
+  }
+
   // =========================================================================
   // Helpers
   // =========================================================================

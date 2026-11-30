@@ -79,15 +79,21 @@ public sealed partial class AlpmCallbacks
         case _alpm_question_type_t.ALPM_QUESTION_CONFLICT_PKG:
           if (OnPackageConflict is { } conflictHandler)
           {
+            var isNested = _questionFrameInUse;
+            var frame = isNested
+              ? _rootLifetime.CreateChild("a nested ALPM question callback")
+              : _questionFrameLifetime;
+            _questionFrameInUse = true;
             // Conflict packages are _alpm_pkg_dup copies freed at the end of _alpm_sync_prepare.
-            var question = new PackageConflictQuestion(questionT, _questionFrameLifetime, _questionFrameLifetime);
+            var question = new PackageConflictQuestion(questionT, frame, frame);
             try
             {
               conflictHandler(ref question);
             }
             finally
             {
-              _questionFrameLifetime.Invalidate("the callback returned");
+              _questionFrameInUse = isNested;
+              frame.Invalidate("the callback returned");
             }
           }
 

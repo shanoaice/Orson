@@ -179,6 +179,10 @@ public sealed partial class AlpmCallbacks
   // 0 indicates that no callback is active; > 0 indicates an active callback frame (or nested callbacks).
   private int _invokeDepth;
 
+  // Tracks whether _questionFrameLifetime is currently lent to an active conflict prompt so nested
+  // prompts receive an isolated child domain instead of retiring the outer prompt's views early.
+  private bool _questionFrameInUse;
+
   // Tracks whether Dispose() has executed and native ctx resources have been released.
   private bool _detached;
 
