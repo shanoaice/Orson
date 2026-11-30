@@ -71,12 +71,12 @@ In libalpm, read-only operations perform hidden writes:
 
 Multiple concurrent sessions cannot operate safely within one process.
 Therefore, `AlpmSession` constructors are internal.
-Callers must acquire the session through `AlpmSession.Acquire(root, dbpath)`.
+Callers must acquire the session through `AlpmSession.Acquire(root, dbpath)` (or the internal `AlpmSession.TryAcquire` seam).
 
-`AlpmSession.Acquire` enforces an exclusive process lease:
+`AlpmSession.TryAcquire` (wrapped by `AlpmSession.Acquire`) enforces an exclusive process lease:
 - It uses `Interlocked.CompareExchange(ref s_activeLease, 1, 0) == 0`.
 - Only one live session can exist at any time.
-- If a caller requests a second session while a lease is active, `Acquire` throws `InvalidOperationException`.
+- If a caller requests a second session while a lease is active, `Acquire` and `TryAcquire` throw `InvalidOperationException`.
 - When the session is disposed, `AlpmSession.ReleaseProcessLeaseInternal()` resets `s_activeLease` to `0`.
 - Stale instances cannot release a lease owned by a newer session epoch.
 

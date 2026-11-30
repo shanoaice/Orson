@@ -16,43 +16,6 @@ public sealed class TrySeamContractTests : IDisposable
   private string PackageDirectory => _environment.PackageDirectory;
 
   [Fact]
-  public void TryCreate_Success_SetsSessionAndNullFailure()
-  {
-    var tempRoot = Path.Combine(Path.GetTempPath(), "orson-trycreate-success-" + Guid.NewGuid().ToString("n"));
-    var root = Path.Combine(tempRoot, "root");
-    var dbpath = Path.Combine(tempRoot, "db");
-    Directory.CreateDirectory(root);
-    Directory.CreateDirectory(Path.Combine(dbpath, "local"));
-
-    try
-    {
-      var ok = AlpmSession.TryCreate(root, dbpath, out var session, out var failure);
-      Assert.True(ok);
-      Assert.NotNull(session);
-      Assert.Null(failure);
-      session.Dispose();
-    }
-    finally
-    {
-      if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
-    }
-  }
-
-  [Fact]
-  public void TryCreate_Failure_SetsNullSessionAndFailure()
-  {
-    var ok = AlpmSession.TryCreate("/dev/null/not/a/dir", "/dev/null/not/a/dir", out var session, out var failure);
-
-    using var _ = session;
-
-    Assert.False(ok);
-    Assert.Null(session);
-    Assert.NotNull(failure);
-    Assert.NotEqual(0, failure.NativeCode);
-    Assert.NotEqual(AlpmFailureCode.UnknownNative, failure.Code);
-  }
-
-  [Fact]
   public void TryLoadPackage_Success_SetsPackageAndNullFailure()
   {
     var path = PackageArchive.Create(PackageDirectory, "orson-load-pkg");

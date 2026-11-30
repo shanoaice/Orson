@@ -6,17 +6,28 @@ namespace Orson.Alpm;
 
 public sealed partial class AlpmSession
 {
-  /// <summary>The failure-returning seam for creating an <see cref="AlpmSession" /> session.</summary>
+  /// <summary>The failure-returning seam for <see cref="Acquire" />.</summary>
   /// <param name="root">The root directory of the installation (e.g. <c>"/"</c>).</param>
   /// <param name="dbpath">The path to the pacman database directory (e.g. <c>"/var/lib/pacman"</c>).</param>
-  /// <param name="session">The newly created session, or <c>null</c> when initialization failed.</param>
+  /// <param name="session">The newly acquired session, or <c>null</c> when initialization failed.</param>
   /// <param name="failure">The failure, or <c>null</c> when initialization succeeded.</param>
   /// <returns><c>true</c> if initialization succeeded; otherwise <c>false</c>.</returns>
-  internal static bool TryCreate(string root, string dbpath,
+  /// <exception cref="InvalidOperationException">Thrown if an active session lease already exists in the process.</exception>
+  internal static bool TryAcquire(string root, string dbpath,
     [NotNullWhen(true)] out AlpmSession? session,
     [NotNullWhen(false)] out AlpmFailure? failure)
   {
+    ArgumentNullException.ThrowIfNull(root);
+    ArgumentNullException.ThrowIfNull(dbpath);
+
+    if (Interlocked.CompareExchange(ref s_activeLease, 1, 0) != 0)
+    {
+      throw new InvalidOperationException(
+        "An active AlpmSession already exists in this process. Only one session may be active at a time.");
+    }
+
     SafeAlpmHandle? handle = null;
+    var releaseLease = true;
     try
     {
       if (!TryInitializeHandle(root, dbpath, out handle, out failure))
@@ -27,11 +38,18 @@ public sealed partial class AlpmSession
 
       session = new AlpmSession(handle);
       handle = null;
+      s_current = new WeakReference<AlpmSession>(session);
+      s_sessionEpoch++;
+      releaseLease = false;
       return true;
     }
     finally
     {
       handle?.Dispose();
+      if (releaseLease)
+      {
+        ReleaseProcessLeaseInternal();
+      }
     }
   }
 

@@ -652,10 +652,10 @@ namespace Orson.Alpm.Internal;
 
 internal static class SessionCore
 {
-  internal static bool TryCreate(
+  internal static bool TryAcquire(
     string root,
     string dbpath,
-    out Alpm value,
+    out AlpmSession? value,
     out AlpmFailure? failure);
 }
 
@@ -691,7 +691,7 @@ The bridge makes each native convention explicit. The following are all of the R
 
 | Operation group                                              | Native signal                                                 | F# meaning                                         | Bridge shape                                                                                    |
 |--------------------------------------------------------------|---------------------------------------------------------------|----------------------------------------------------|-------------------------------------------------------------------------------------------------|
-| create `AlpmSession`                                         | initialization out-errno and null handle                      | `Result<AlpmSession, SessionError>`                | `TryCreate(..., out value, out failure)`                                                        |
+| acquire `AlpmSession`                                        | initialization out-errno and null handle                      | `Result<AlpmSession, SessionError>`                | `TryAcquire(..., out value, out failure)`                                                      |
 | `LoadPackage`                                                | return code plus handle errno                                 | `Result<LoadedPackage, PackageError>`              | `TryLoadPackage(..., out value, out failure)`                                                   |
 | `BeginTransaction`                                           | return code plus handle errno (e.g. lock held)                | `Result<Transaction, TransactionError>`            | `TryBeginTransaction(..., out tx, out failure)`                                                 |
 | `FetchPackageUrls`                                           | return code plus handle errno; null on error                  | `Result<IReadOnlyList<string>, NetworkError>`      | `TryFetchPackageUrls(..., out fetchedUrls, out failure)`                                        |

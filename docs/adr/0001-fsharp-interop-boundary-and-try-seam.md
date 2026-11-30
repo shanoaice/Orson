@@ -29,7 +29,8 @@ The internal bridge separates three kinds of outcomes:
    - *Examples*:
      - Archive missing, corrupted, or unsupported architecture (`TryLoadPackage`, `TryCheckMd5Sum`, `TryGetMtree`).
      - Unsatisfied dependencies, conflicting packages, or disk file collisions (`TryPrepare`, `TryCommit`, `TryAddPackage`).
-     - Lockfile contention when another pacman instance holds `db.lck` (`TryCreate`, `TryBeginTransaction`).
+     - Missing or inaccessible directories or local database corruption (`TryAcquire`).
+     - Lockfile contention when another pacman instance holds `db.lck` (`TryBeginTransaction`).
      - Network timeout or HTTP 404 during synchronization (`TryUpdate`, `TryUpdateDatabases`, `TryFetchPackageUrls`).
      - Corrupted database cache or signature verification failure (`TryLoadPackageCache`, `TryValidate`).
 
@@ -56,8 +57,8 @@ Valid but unmapped native errnos fall back to `AlpmFailureCode.UnknownNative`.
 Internal `Try*` methods follow standard BCL conventions:
 
 ```csharp
-// Session creation (static)
-internal static bool TryCreate(string root, string dbpath,
+// Session acquisition (static)
+internal static bool TryAcquire(string root, string dbpath,
   [NotNullWhen(true)] out AlpmSession? session,
   [NotNullWhen(false)] out AlpmFailure? failure);
 
@@ -106,7 +107,7 @@ Only operations reporting expected operational failures against external environ
 
 | Type | `Try*` Twin | Operational Failure Modes |
 |---|---|---|
-| `AlpmSession` | `TryCreate(string, string, out AlpmSession?, out AlpmFailure?)` | Database path inaccessible, permission denied, lock contention |
+| `AlpmSession` | `TryAcquire(string, string, out AlpmSession?, out AlpmFailure?)` | Database or root path inaccessible, permission denied, local DB corrupt |
 | | `TryLoadPackage(string, bool, SigLevel, out LoadedPackage?, out AlpmFailure?)` | File not found, corrupted archive, signature failure, bad arch |
 | | `TryBeginTransaction(TransactionFlags, out Transaction?, out AlpmFailure?)` | Database lock contention (`db.lck` held by another process) |
 | | `TryRegisterSyncDatabase(string, SigLevel, out Database?, out AlpmFailure?)` | Database file missing or corrupted |

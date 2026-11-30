@@ -49,7 +49,7 @@ public sealed partial class AlpmSession : IDisposable
   private int _disposeStarted;
   private int _disposedFlag;
 
-  internal AlpmSession(SafeAlpmHandle handle)
+  private AlpmSession(SafeAlpmHandle handle)
   {
     _handle = handle;
     RootLifetime = RootLifetime.Create(_handle, "the ALPM handle");
@@ -69,39 +69,13 @@ public sealed partial class AlpmSession : IDisposable
   /// <exception cref="AlpmException">Thrown if libalpm fails to initialize.</exception>
   public static AlpmSession Acquire(string root, string dbpath)
   {
-    if (Interlocked.CompareExchange(ref s_activeLease, 1, 0) != 0)
-    {
-      throw new InvalidOperationException("An active AlpmSession already exists in this process. Only one session may be active at a time.");
-    }
-
-    try
-    {
-      var session = new AlpmSession(root, dbpath);
-      s_current = new WeakReference<AlpmSession>(session);
-      s_sessionEpoch++;
-      return session;
-    }
-    catch
-    {
-      ReleaseProcessLeaseInternal();
-      throw;
-    }
+    return !TryAcquire(root, dbpath, out var session, out var failure) ? throw failure.ToException("Failed to initialize libalpm.") : session;
   }
 
   internal static void ReleaseProcessLeaseInternal()
   {
     s_current = null;
     Interlocked.Exchange(ref s_activeLease, 0);
-  }
-
-  private static SafeAlpmHandle InitializeOrThrow(string root, string dbpath)
-  {
-    if (!TryInitializeHandle(root, dbpath, out var handle, out var failure))
-    {
-      throw failure.ToException("Failed to initialize libalpm.");
-    }
-
-    return handle;
   }
 
   private static unsafe bool TryInitializeHandle(string root, string dbpath,
@@ -152,14 +126,6 @@ public sealed partial class AlpmSession : IDisposable
 
   /// <summary>Gets the compile-time capabilities of libalpm.</summary>
   public static Capability Capabilities => (Capability)(uint)NativeMethods.alpm_capabilities();
-
-  /// <summary>Initializes a new instance of the <see cref="AlpmSession" /> library handle.</summary>
-  /// <param name="root">The root directory of the installation (e.g. <c>"/"</c>).</param>
-  /// <param name="dbpath">The path to the pacman database directory (e.g. <c>"/var/lib/pacman"</c>).</param>
-  /// <exception cref="AlpmException">Thrown if libalpm fails to initialize.</exception>
-  internal AlpmSession(string root, string dbpath) : this(InitializeOrThrow(root, dbpath))
-  {
-  }
 
   private void ThrowIfDisposed()
   {
