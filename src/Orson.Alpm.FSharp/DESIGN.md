@@ -50,35 +50,45 @@ Pacman executes transactions in three distinct, observable phases:
 
 ### 2.1 The Transaction Plan Domain Model
 
-A plan is pure, un-executed data describing what should be done:
+A plan is pure, un-executed data describing what should be done. `TransactionPlan` is a record mirroring `libalpm`'s unordered add/remove sets:
 
 ```fsharp
-namespace Orson.Alpm.FSharp
+module Orson.Alpm.FSharp
 
 open Orson.Alpm
 
-type PackageTarget =
+[<RequireQualifiedAccess>]
+type InstallPackageAction =
     | Sync of name: string * repository: string option
-    | LocalFile of path: string * signatureCheck: SigLevel option
-    | View of PackageView
+    | LocalFile of path: string * sigLevel: SigLevel option
+    | PackageView of package: PackageView
 
-type PlanAction =
-    | Install of PackageTarget
-    | Remove of packageName: string
-    | SysUpgrade of allowDowngrade: bool
+[<RequireQualifiedAccess; Struct>]
+type RemovePackageAction = Remove of name: string
+
+[<RequireQualifiedAccess>]
+type SystemUpgradeAction =
+    | None
+    | Upgrade
+    | AllowDowngrades
 
 type TransactionPlan = {
-    Actions: PlanAction list
+    Install: InstallPackageAction list
+    Remove: RemovePackageAction list
+    SystemUpgrade: SystemUpgradeAction option
     Flags: TransactionFlags
 }
 ```
 
-#### Target Resolution Semantics
+#### Target Resolution Semantics & Mixed-Plan Rules
 
-- `Sync(name, Some repo)`: lookup `name` in the specified `SyncDatabase` via exact package match (`alpm_db_get_pkg`), falling back to `alpm_find_satisifier` for virtual provisions.
-- `Sync(name, None)`: Searches across `session.GetSyncDatabases()` in registration order:
+- `InstallPackageAction.Sync(name, Some repo)`: lookup `name` in the specified `SyncDatabase` via exact package match (`alpm_db_get_pkg`), falling back to `alpm_find_satisifier` for virtual provisions.
+- `InstallPackageAction.Sync(name, None)`: Searches across `session.GetSyncDatabases()` in registration order:
     1. Checks for an exact package name match across sync databases.
     2. If no exact match exists, checks for a package group (`alpm_db_get_group`) or resolves a virtual provision across sync DBs via `alpm_find_dbs_satisfier`.
+- **Staging order**: The interpreter stages `Remove` and `Install` actions before `SystemUpgrade`. `alpm_sync_sysupgrade` skips packages already present in `trans->remove` or `trans->add`, whereas running `SystemUpgrade` first risks `ALPM_ERR_TRANS_DUP_TARGET` or redundant upgrade entries.
+- **Mixed-transaction flag rejection**: `libalpm` executes `_alpm_remove_prepare` only when `trans->add` is empty. When a plan mixes `Remove` with `Install` or `SystemUpgrade`, `TransactionFlags.Recurse`, `TransactionFlags.RecurseAll`, `TransactionFlags.Cascade`, and `TransactionFlags.Unneeded` would be silently ignored; `prepare` therefore rejects these flags on mixed plans.
+- **Optional dependency warnings**: In mixed transactions, `libalpm` skips `ALPM_EVENT_OPTDEP_REMOVAL` notifications because `_alpm_sync_prepare` does not run `remove_notify_needed_optdepends`.
 - Validation of duplicate or conflicting targets is delegated directly to `libalpm` during staging (`alpm_add_pkg` / `alpm_remove_pkg`) and `alpm_trans_prepare`, surfacing through `Result<PreparedTransaction, PrepareError>`.
 
 ### 2.2 The Phased Execution API
@@ -167,35 +177,51 @@ let myPlan = plan {
 #### Sample Builder Implementation:
 
 ```fsharp
-namespace Orson.Alpm.FSharp
-
-open Orson.Alpm
-
 [<Struct>]
 type PlanDirective =
-    | Action of PlanAction
-    | Flag of TransactionFlags
+    | Install of install: InstallPackageAction
+    | Remove of remove: RemovePackageAction
+    | Upgrade of upgrade: SystemUpgradeAction
+    | Flag of flag: TransactionFlags
 
 type PlanState = {
     /// Stored in reverse (cons) order during accumulation; reversed once in Run.
-    RevActions: PlanAction list
+    RevInstall: InstallPackageAction list
+    RevRemove: RemovePackageAction list
+    SystemUpgrade: SystemUpgradeAction option
     Flags: TransactionFlags
 }
 
 type PlanBuilder() =
+    static let mergeUpgrade a b =
+        match a, b with
+        | Some SystemUpgradeAction.AllowDowngrades, _
+        | _, Some SystemUpgradeAction.AllowDowngrades -> Some SystemUpgradeAction.AllowDowngrades
+        | Some SystemUpgradeAction.Upgrade, _
+        | _, Some SystemUpgradeAction.Upgrade -> Some SystemUpgradeAction.Upgrade
+        | Some x, _ -> Some x
+        | None, y -> y
+
     member _.Zero() : PlanState =
-        { RevActions = []; Flags = TransactionFlags.None }
+        { RevInstall = []; RevRemove = []; SystemUpgrade = None; Flags = TransactionFlags.None }
 
     member _.Yield(directive: PlanDirective) : PlanState =
         match directive with
-        | Action act -> { RevActions = [ act ]; Flags = TransactionFlags.None }
-        | Flag f -> { RevActions = []; Flags = f }
+        | Install act -> { RevInstall = [ act ]; RevRemove = []; SystemUpgrade = None; Flags = TransactionFlags.None }
+        | Remove act -> { RevInstall = []; RevRemove = [ act ]; SystemUpgrade = None; Flags = TransactionFlags.None }
+        | Upgrade mode -> { RevInstall = []; RevRemove = []; SystemUpgrade = Some mode; Flags = TransactionFlags.None }
+        | Flag f -> { RevInstall = []; RevRemove = []; SystemUpgrade = None; Flags = f }
 
     member _.YieldFrom(subPlan: TransactionPlan) : PlanState =
-        { RevActions = List.rev subPlan.Actions; Flags = subPlan.Flags }
+        { RevInstall = List.rev subPlan.Install
+          RevRemove = List.rev subPlan.Remove
+          SystemUpgrade = subPlan.SystemUpgrade
+          Flags = subPlan.Flags }
 
     member _.Combine(a: PlanState, b: PlanState) : PlanState =
-        { RevActions = b.RevActions @ a.RevActions
+        { RevInstall = b.RevInstall @ a.RevInstall
+          RevRemove = b.RevRemove @ a.RevRemove
+          SystemUpgrade = mergeUpgrade a.SystemUpgrade b.SystemUpgrade
           Flags = a.Flags ||| b.Flags }
 
     member _.Delay(f: unit -> PlanState) : PlanState = f ()
@@ -205,21 +231,23 @@ type PlanBuilder() =
         |> Seq.fold (fun acc item -> this.Combine(acc, body item)) (this.Zero())
 
     member _.Run(state: PlanState) : TransactionPlan =
-        { Actions = List.rev state.RevActions
+        { Install = List.rev state.RevInstall
+          Remove = List.rev state.RevRemove
+          SystemUpgrade = state.SystemUpgrade
           Flags = state.Flags }
 
 [<AutoOpen>]
 module PlanDsl =
     let plan = PlanBuilder()
 
-    let install (name: string) = PlanDirective.Action(Install(Sync(name, None)))
-    let installFrom (repo: string) (name: string) = PlanDirective.Action(Install(Sync(name, Some repo)))
-    let installLocal (path: string) = PlanDirective.Action(Install(LocalFile(path, None)))
-    let installLocalWithSig (level: SigLevel) (path: string) = PlanDirective.Action(Install(LocalFile(path, Some level)))
-    let installView (view: PackageView) = PlanDirective.Action(Install(View view))
-    let remove (packageName: string) = PlanDirective.Action(Remove packageName)
-    let upgrade = PlanDirective.Action(SysUpgrade(allowDowngrade = false))
-    let enableDowngrade = PlanDirective.Action(SysUpgrade(allowDowngrade = true))
+    let install (name: string) = PlanDirective.Install(InstallPackageAction.Sync(name, None))
+    let installFrom (repo: string) (name: string) = PlanDirective.Install(InstallPackageAction.Sync(name, Some repo))
+    let installLocal (path: string) = PlanDirective.Install(InstallPackageAction.LocalFile(path, None))
+    let installLocalWithSig (level: SigLevel) (path: string) = PlanDirective.Install(InstallPackageAction.LocalFile(path, Some level))
+    let installView (view: PackageView) = PlanDirective.Install(InstallPackageAction.PackageView view)
+    let remove (packageName: string) = PlanDirective.Remove(RemovePackageAction.Remove packageName)
+    let upgrade = PlanDirective.Upgrade SystemUpgradeAction.Upgrade
+    let enableDowngrade = PlanDirective.Upgrade SystemUpgradeAction.AllowDowngrades
     let flag (f: TransactionFlags) = PlanDirective.Flag f
 ```
 
