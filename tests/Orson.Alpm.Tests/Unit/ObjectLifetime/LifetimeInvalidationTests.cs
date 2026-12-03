@@ -580,11 +580,26 @@ public sealed class LifetimeInvalidationTests : IDisposable
   [Fact]
   public void TransactionLists_ThrowAlpmLifetimeException_AfterCommitBeforeDispose()
   {
+    Install("orson-tx-post-commit-removed");
+    var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-post-commit-removed");
+    Assert.NotNull(installed);
+
     using var tx = _environment.AlpmSession.BeginTransaction();
     var loaded = _environment.AlpmSession.LoadPackage(Archive("orson-tx-post-commit"), full: true, SigLevel.UseDefault);
     tx.AddPackage(loaded);
+    tx.RemovePackage(installed.Value);
     tx.Prepare();
+
+    // Prepare reissues the removed-packages facet; capture an element from that fresh facet so Commit is the releaser.
+    var removed = tx.RemovedPackages;
+    Assert.Single(removed);
+
     tx.Commit();
+
+    var removedElementThrown = Assert.Throws<AlpmLifetimeException>(() => removed[0].Name);
+    Assert.Equal("the transaction removed-packages list", removedElementThrown.Target);
+    Assert.Equal("Transaction.Commit()", removedElementThrown.InvalidatedBy);
+    Assert.Single(removed);
 
     var addedThrown = Assert.Throws<AlpmLifetimeException>(() => tx.AddedPackages);
     Assert.Equal("the transaction", addedThrown.Target);
