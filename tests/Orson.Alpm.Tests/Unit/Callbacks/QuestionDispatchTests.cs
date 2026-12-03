@@ -396,6 +396,231 @@ public sealed unsafe class QuestionDispatchTests : IDisposable
     Assert.Equal("a nested ALPM question callback", innerThrown.Target);
   }
 
+
+  [Fact]
+  public void Dispatch_RemoveUnresolvablePackages_ResolvesEachElementDomainAndPreservesOrder()
+  {
+    var local = _environment.Install("orson-question-local");
+    var dbpath = Session.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-question", "pkg-question", "grp-question");
+    var db = Session.RegisterSyncDatabase("repo-question", SigLevel.None);
+    var syncPackage = db.GetPackage("pkg-question");
+    Assert.NotNull(syncPackage);
+    using var loaded = Load("orson-question-loaded", file: "usr/bin/probe");
+
+    _alpm_list_t* packages = null;
+    packages = NativeMethods.alpm_list_add(packages, local.BackingStruct);
+    packages = NativeMethods.alpm_list_add(packages, syncPackage.Value.BackingStruct);
+    packages = NativeMethods.alpm_list_add(packages, null);
+    packages = NativeMethods.alpm_list_add(packages, loaded.BackingStruct);
+
+    try
+    {
+      var native = new _alpm_question_t
+      {
+        type_ = _alpm_question_type_t.ALPM_QUESTION_REMOVE_PKGS
+      };
+      native.remove_pkgs.packages = packages;
+
+      IReadOnlyList<PackageView>? captured = null;
+      Callbacks.OnRemoveUnresolvablePackages = (ref q) =>
+      {
+        captured = q.Packages;
+        Assert.Equal(
+          ["orson-question-local", "pkg-question", "orson-question-loaded"],
+          q.Packages.Select(package => package.Name));
+        q.Skip = true;
+      };
+
+      QuestionCb(QuestionCtx, &native);
+
+      Assert.NotNull(captured);
+      Assert.Equal(3, captured.Count);
+      Assert.Equal("orson-question-local", captured[0].Name);
+      Assert.Equal("pkg-question", captured[1].Name);
+      Assert.Equal("orson-question-loaded", captured[2].Name);
+
+      db.Unregister();
+
+      Assert.Throws<AlpmLifetimeException>(() => captured[1].Name);
+      Assert.Equal("orson-question-local", captured[0].Name);
+      Assert.Equal("orson-question-loaded", captured[2].Name);
+    }
+    finally
+    {
+      Callbacks.OnRemoveUnresolvablePackages = null;
+      NativeMethods.alpm_list_free(packages);
+    }
+  }
+
+  [Fact]
+  public void Dispatch_SelectProvider_ResolvesEachElementDomainAndPreservesOrder()
+  {
+    var local = _environment.Install("orson-provider-local");
+    var dbpath = Session.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-provider", "pkg-provider", "grp-provider");
+    var db = Session.RegisterSyncDatabase("repo-provider", SigLevel.None);
+    var syncPackage = db.GetPackage("pkg-provider");
+    Assert.NotNull(syncPackage);
+    using var loaded = Load("orson-provider-loaded", file: "usr/bin/probe");
+
+    _alpm_list_t* providers = null;
+    providers = NativeMethods.alpm_list_add(providers, local.BackingStruct);
+    providers = NativeMethods.alpm_list_add(providers, syncPackage.Value.BackingStruct);
+    providers = NativeMethods.alpm_list_add(providers, null);
+    providers = NativeMethods.alpm_list_add(providers, loaded.BackingStruct);
+
+    try
+    {
+      var native = new _alpm_question_t
+      {
+        type_ = _alpm_question_type_t.ALPM_QUESTION_SELECT_PROVIDER
+      };
+      native.select_provider.providers = providers;
+      native.select_provider.depend = null;
+
+      IReadOnlyList<PackageView>? captured = null;
+      Callbacks.OnSelectProvider = (ref q) =>
+      {
+        captured = q.Providers;
+        Assert.Equal(
+          ["orson-provider-local", "pkg-provider", "orson-provider-loaded"],
+          q.Providers.Select(package => package.Name));
+        q.UseIndex = 1;
+      };
+
+      QuestionCb(QuestionCtx, &native);
+
+      Assert.NotNull(captured);
+      Assert.Equal(3, captured.Count);
+      Assert.Equal(1, native.select_provider.use_index);
+
+      db.Unregister();
+
+      Assert.Throws<AlpmLifetimeException>(() => captured[1].Name);
+      Assert.Equal("orson-provider-local", captured[0].Name);
+      Assert.Equal("orson-provider-loaded", captured[2].Name);
+    }
+    finally
+    {
+      Callbacks.OnSelectProvider = null;
+      NativeMethods.alpm_list_free(providers);
+    }
+  }
+
+  [Fact]
+  public void Dispatch_RemoveUnresolvablePackages_LocalElementRetiresWithTheLocalDatabase()
+  {
+    var local = _environment.Install("orson-question-local-owner");
+    var dbpath = Session.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-question-local-owner", "pkg-question-local-owner",
+      "grp-question-local-owner");
+    var db = Session.RegisterSyncDatabase("repo-question-local-owner", SigLevel.None);
+    var syncPackage = db.GetPackage("pkg-question-local-owner");
+    Assert.NotNull(syncPackage);
+    using var loaded = Load("orson-question-loaded-owner", file: "usr/bin/probe");
+
+    _alpm_list_t* packages = null;
+    packages = NativeMethods.alpm_list_add(packages, local.BackingStruct);
+    packages = NativeMethods.alpm_list_add(packages, syncPackage.Value.BackingStruct);
+    packages = NativeMethods.alpm_list_add(packages, loaded.BackingStruct);
+
+    try
+    {
+      var native = new _alpm_question_t
+      {
+        type_ = _alpm_question_type_t.ALPM_QUESTION_REMOVE_PKGS
+      };
+      native.remove_pkgs.packages = packages;
+
+      IReadOnlyList<PackageView>? captured = null;
+      Callbacks.OnRemoveUnresolvablePackages = (ref q) =>
+      {
+        captured = q.Packages;
+        Assert.Equal(
+          ["orson-question-local-owner", "pkg-question-local-owner", "orson-question-loaded-owner"],
+          q.Packages.Select(package => package.Name));
+        q.Skip = true;
+      };
+
+      QuestionCb(QuestionCtx, &native);
+
+      Assert.NotNull(captured);
+
+      // An unrelated commit replaces the local database token. A fallback domain would survive it.
+      _environment.Install("orson-question-local-next");
+
+      var localThrown = Assert.Throws<AlpmLifetimeException>(() => captured[0].Name);
+      Assert.Equal("the local database", localThrown.Target);
+      Assert.Equal("Transaction.Commit()", localThrown.InvalidatedBy);
+      Assert.Equal("pkg-question-local-owner", captured[1].Name);
+      Assert.Equal("orson-question-loaded-owner", captured[2].Name);
+    }
+    finally
+    {
+      Callbacks.OnRemoveUnresolvablePackages = null;
+      NativeMethods.alpm_list_free(packages);
+    }
+  }
+
+  [Fact]
+  public void Dispatch_SelectProvider_FileLoadedElementRetiresWithTheTransaction()
+  {
+    var local = _environment.Install("orson-provider-local-owner");
+    var dbpath = Session.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-provider-owner", "pkg-provider-owner", "grp-provider-owner");
+    var db = Session.RegisterSyncDatabase("repo-provider-owner", SigLevel.None);
+    var syncPackage = db.GetPackage("pkg-provider-owner");
+    Assert.NotNull(syncPackage);
+
+    using var loaded = Load("orson-provider-loaded-owner", file: "usr/bin/probe");
+    using var transaction = Session.BeginTransaction();
+    var handedOver = transaction.AddPackage(loaded);
+
+    _alpm_list_t* providers = null;
+    providers = NativeMethods.alpm_list_add(providers, local.BackingStruct);
+    providers = NativeMethods.alpm_list_add(providers, syncPackage.Value.BackingStruct);
+    providers = NativeMethods.alpm_list_add(providers, handedOver.BackingStruct);
+
+    try
+    {
+      var native = new _alpm_question_t
+      {
+        type_ = _alpm_question_type_t.ALPM_QUESTION_SELECT_PROVIDER
+      };
+      native.select_provider.providers = providers;
+      native.select_provider.depend = null;
+
+      IReadOnlyList<PackageView>? captured = null;
+      Callbacks.OnSelectProvider = (ref q) =>
+      {
+        captured = q.Providers;
+        Assert.Equal(
+          ["orson-provider-local-owner", "pkg-provider-owner", "orson-provider-loaded-owner"],
+          q.Providers.Select(package => package.Name));
+        q.UseIndex = 1;
+      };
+
+      QuestionCb(QuestionCtx, &native);
+
+      Assert.NotNull(captured);
+
+      // Releasing the transaction frees the file-loaded package it owns. A fallback domain would survive it.
+      transaction.Dispose();
+
+      var loadedThrown = Assert.Throws<AlpmLifetimeException>(() => captured[2].Name);
+      Assert.Equal("the transaction", loadedThrown.Target);
+      Assert.Equal("Transaction.Dispose()", loadedThrown.InvalidatedBy);
+      Assert.Equal("orson-provider-local-owner", captured[0].Name);
+      Assert.Equal("pkg-provider-owner", captured[1].Name);
+    }
+    finally
+    {
+      Callbacks.OnSelectProvider = null;
+      NativeMethods.alpm_list_free(providers);
+    }
+  }
+
   // =========================================================================
   // Helpers
   // =========================================================================
