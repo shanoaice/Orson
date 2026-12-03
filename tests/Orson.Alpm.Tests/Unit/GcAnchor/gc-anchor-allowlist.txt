@@ -69,7 +69,7 @@ LoadedPackage | 1 | owns the handle it is handed | The internal constructor take
 PackageFile | 1 | delegated to caller | Factory(void*) receives the file entry as a parameter. PackageFile is an eager snapshot struct that copies mode, size and name out and retains no pointer.
 
 PackageVersion.CompareTo | 1 | owns no native memory | The type stores its UTF-8 bytes inline (up to 31 bytes) or in a managed byte array, and holds no native pointer. CompareTo marshals both operands into Utf8Buffer instances for the duration of alpm_pkg_vercmp, so no finalizer of this type could free what this call reads.
-PackageView | 4 | delegated to caller | Factory(void*, Lifetime) receives the package pointer as a parameter. The constructor only stores the pointer and the token; it dereferences nothing, so the caller's view keeps both alive.
+PackageView | 3 | delegated to caller | Factory(void*, Lifetime) receives the package pointer as a parameter. The constructor only stores the pointer and the token; it dereferences nothing, so the caller's view keeps both alive.
 
 LoadedPackageRegistry.Unregister | 1 | delegated to caller | the native pointer is a method parameter: the anchoring obligation belongs to the call site
 LoadedPackageRegistry.Dispose | 1 | receiver on stack | The registry holds the raw pointers and disposes them in a sweep when the owning AlpmSession is disposed before releasing the native handle.

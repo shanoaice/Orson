@@ -428,19 +428,25 @@ public readonly unsafe partial struct PackageView : IPackageMetadata, IEquatable
     {
       var rawErrno = (int)NativeMethods.alpm_errno(LibraryHandle);
       GC.KeepAlive(_stamp.Domain);
+
+      // libalpm reports "no signature" through two errors: no cached archive to inspect, or a cached archive
+      // without a detached .sig. The public contract answers null for both; a malformed embedded signature stays
+      // an error.
+      if (rawErrno is (int)_alpm_errno_t.ALPM_ERR_PKG_NOT_FOUND
+          or (int)_alpm_errno_t.ALPM_ERR_SIG_MISSING)
+      {
+        return null;
+      }
+
       throw AlpmFailure.Of(rawErrno, "read package signature").ToException();
     }
 
-    if (buffer != null)
-    {
-      var bytes = new Span<byte>(buffer, (int)len).ToArray();
-      UnmanagedDestructors.CFree(buffer);
-      GC.KeepAlive(_stamp.Domain);
-      return new ReadOnlyMemory<byte>(bytes);
-    }
+    if (buffer == null) return null;
 
+    var signature = new Span<byte>(buffer, (int)len).ToArray();
+    UnmanagedDestructors.CFree(buffer);
     GC.KeepAlive(_stamp.Domain);
-    return null;
+    return signature.Length == 0 ? null : new ReadOnlyMemory<byte>(signature);
   }
 
   /// <summary>Gets the names of packages that depend on this package.</summary>

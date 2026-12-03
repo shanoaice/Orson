@@ -92,7 +92,8 @@ internal static class PackageArchive
     return path;
   }
 
-  internal static void CreateSyncDatabase(string dbpath, string dbName, string pkgName, string groupName, string version = Version)
+  internal static void CreateSyncDatabase(string dbpath, string dbName, string pkgName, string groupName,
+    string version = Version, string? md5Sum = null, string? pgpSig = null)
   {
     var syncDir = Path.Combine(dbpath, "sync");
     Directory.CreateDirectory(syncDir);
@@ -111,6 +112,16 @@ internal static class PackageArchive
       .AppendLine("%GROUPS%")
       .AppendLine(groupName)
       .AppendLine();
+
+    if (md5Sum != null)
+    {
+      desc.AppendLine("%MD5SUM%").AppendLine(md5Sum).AppendLine();
+    }
+
+    if (pgpSig != null)
+    {
+      desc.AppendLine("%PGPSIG%").AppendLine(pgpSig).AppendLine();
+    }
 
     using var stream = File.Create(dbFile);
     using var writer = new TarWriter(stream, TarEntryFormat.Pax);

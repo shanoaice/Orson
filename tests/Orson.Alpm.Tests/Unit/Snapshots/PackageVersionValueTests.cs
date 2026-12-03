@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -14,6 +15,13 @@ namespace Orson.Alpm.Tests.Unit.Snapshots;
 /// </remarks>
 public sealed unsafe class PackageVersionValueTests
 {
+  private static readonly FieldInfo HeapField =
+    typeof(PackageVersion).GetField("_heap", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+  private static void AssertInlineStorage(PackageVersion version) => Assert.Null(HeapField.GetValue(version));
+
+  private static void AssertHeapStorage(PackageVersion version) => Assert.NotNull(HeapField.GetValue(version));
+
   /// <summary>
   /// Copies <paramref name="text" /> into native memory, snapshots it, and releases the buffer - the snapshot has
   /// to stand on its own from here on.
@@ -127,26 +135,41 @@ public sealed unsafe class PackageVersionValueTests
   }
 
   [Fact]
-  public void SmallBufferOptimization_InlineAndHeapFallback()
+  public void SmallBufferOptimization_UsesTheExactThirtyByteBoundary()
   {
-    // <= 30 bytes uses inline buffer
-    var inlineVersion = new PackageVersion("1.2.3-1");
-    Assert.Equal("1.2.3-1", inlineVersion.ToString());
-    Assert.True(inlineVersion.Utf8Span.SequenceEqual("1.2.3-1"u8));
+    const int boundary = 30;
 
-    // > 30 bytes uses heap fallback
-    const string longVersion = "1.2.3.4.5.6.7.8.9.10.11.12.13.14.15-1";
-    Assert.True(Encoding.UTF8.GetByteCount(longVersion) > 30);
-    var heapVersion = new PackageVersion(longVersion);
-    Assert.Equal(longVersion, heapVersion.ToString());
-    Assert.True(heapVersion.Utf8Span.SequenceEqual(Encoding.UTF8.GetBytes(longVersion)));
+    var asciiInline = new PackageVersion(new string('a', boundary));
+    Assert.Equal(boundary, asciiInline.Utf8Span.Length);
+    AssertInlineStorage(asciiInline);
 
-    // > 255 bytes uses heap fallback and is not limited by a byte length field
+    var asciiHeap = new PackageVersion(new string('a', boundary + 1));
+    Assert.Equal(boundary + 1, asciiHeap.Utf8Span.Length);
+    AssertHeapStorage(asciiHeap);
+
+    // 15 x U+00E9 is 30 UTF-8 bytes but only 15 UTF-16 chars: the boundary is measured in bytes.
+    var multibyteInline = new PackageVersion(new string('\u00e9', 15));
+    Assert.Equal(30, multibyteInline.Utf8Span.Length);
+    Assert.Equal(15, multibyteInline.ToString().Length);
+    AssertInlineStorage(multibyteInline);
+
+    // 16 x U+00E9 is 32 UTF-8 bytes but only 16 UTF-16 chars: still on the heap path.
+    var multibyteHeap = new PackageVersion(new string('\u00e9', 16));
+    Assert.Equal(32, multibyteHeap.Utf8Span.Length);
+    Assert.Equal(16, multibyteHeap.ToString().Length);
+    AssertHeapStorage(multibyteHeap);
+
+    // The native-pointer constructor takes the same branch.
+    AssertInlineStorage(Version(new string('a', boundary)));
+    AssertHeapStorage(Version(new string('a', boundary + 1)));
+
+    // Longer than the byte length field can represent.
     var hugeVersionString = new string('1', 300) + "-1";
     var hugeVersion = new PackageVersion(hugeVersionString);
     Assert.Equal(hugeVersionString, hugeVersion.ToString());
     Assert.Equal(302, hugeVersion.Utf8Span.Length);
     Assert.True(hugeVersion.Utf8Span.SequenceEqual(Encoding.UTF8.GetBytes(hugeVersionString)));
+    AssertHeapStorage(hugeVersion);
   }
 
   [Fact]
@@ -162,7 +185,14 @@ public sealed unsafe class PackageVersionValueTests
     Assert.True(longOlder.CompareTo(longNewer) < 0);
     Assert.True(longNewer.CompareTo(longOlder) > 0);
 
-    Assert.True(v1.CompareTo(longOlder) != 0 || v1.Equals(longOlder) == false);
+    const string heapOlderText = "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0-1";
+    Assert.True(Encoding.UTF8.GetByteCount(heapOlderText) > 30);
+    var inlineNewer = new PackageVersion("2.0-1");
+    var heapOlder = new PackageVersion(heapOlderText);
+    AssertInlineStorage(inlineNewer);
+    AssertHeapStorage(heapOlder);
+    Assert.True(inlineNewer.CompareTo(heapOlder) > 0);
+    Assert.True(heapOlder.CompareTo(inlineNewer) < 0);
   }
 
   [Fact]
@@ -185,6 +215,41 @@ public sealed unsafe class PackageVersionValueTests
 
     Span<byte> tooSmallByte = stackalloc byte[3];
     Assert.False(version.TryFormat(tooSmallByte, out _, default, null));
+  }
+
+  [Fact]
+  public void CompareTo_DefaultAndEmpty()
+  {
+    var version = new PackageVersion("1.0-1");
+
+    Assert.True(version.CompareTo(default(PackageVersion)) > 0);
+    Assert.True(default(PackageVersion).CompareTo(version) < 0);
+    Assert.Equal(0, default(PackageVersion).CompareTo(default(PackageVersion)));
+    Assert.Equal(0, new PackageVersion("").CompareTo(default(PackageVersion)));
+    Assert.Equal(0, default(PackageVersion).CompareTo(new PackageVersion("")));
+  }
+
+  [Fact]
+  public void CompareToObject_RejectsForeignType()
+  {
+    var version = new PackageVersion("1.0-1");
+
+    Assert.Equal(1, version.CompareTo(null));
+    Assert.Equal(0, version.CompareTo((object)version));
+    var thrown = Assert.Throws<ArgumentException>(() => version.CompareTo("1.0-1"));
+    Assert.Equal("obj", thrown.ParamName);
+  }
+
+  [Fact]
+  public void TryFormat_DefaultVersion_WritesNothing()
+  {
+    Span<byte> utf8Destination = stackalloc byte[1];
+    Assert.True(default(PackageVersion).TryFormat(utf8Destination, out var bytesWritten, default, null));
+    Assert.Equal(0, bytesWritten);
+
+    Span<char> charDestination = stackalloc char[1];
+    Assert.True(default(PackageVersion).TryFormat(charDestination, out var charsWritten, default, null));
+    Assert.Equal(0, charsWritten);
   }
 
   [Fact]

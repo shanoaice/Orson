@@ -119,6 +119,7 @@ Orson.Alpm.IPackageMetadata.Size.get -> long
 Orson.Alpm.IPackageMetadata.Url.get -> string?
 Orson.Alpm.IPackageMetadata.Validation.get -> Orson.Alpm.PackageValidation
 Orson.Alpm.IPackageMetadata.Version.get -> Orson.Alpm.PackageVersion
+Orson.Alpm.FileList.ToArray() -> Orson.Alpm.PackageFile[]!
 Orson.Alpm.LoadedPackage.Architecture.get -> string?
 Orson.Alpm.LoadedPackage.BackupFiles.get -> System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.BackupEntry!>?
 Orson.Alpm.LoadedPackage.Base.get -> string?

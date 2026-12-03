@@ -87,6 +87,28 @@ public sealed unsafe class FileList : IReadOnlyList<PackageFile>
     return filePtr != null ? new PackageFile(filePtr) : null;
   }
 
+  /// <summary>Copies the file list into an exact managed array.</summary>
+  /// <returns>
+  /// A new array in native order, or <see cref="Array.Empty{T}" /> when the list has no entries. The result is detached
+  /// from the package and stays readable after the package is released.
+  /// </returns>
+  /// <exception cref="AlpmLifetimeException">The owning package has already been released.</exception>
+  public PackageFile[] ToArray()
+  {
+    _lifetime.ThrowIfStale();
+    var count = (int)_backingStruct->count;
+    if (count == 0) return Array.Empty<PackageFile>();
+
+    var result = new PackageFile[count];
+    for (var i = 0; i < count; i++)
+    {
+      result[i] = new PackageFile(&_backingStruct->files[i]);
+    }
+
+    GC.KeepAlive(this);
+    return result;
+  }
+
   /// <summary>Forward-only enumerator over the borrowed array of file entries.</summary>
   /// <remarks>
   /// <c>Count - 1</c> <i>before</i> advancing, which ended every sequence one element early: a one-entry list

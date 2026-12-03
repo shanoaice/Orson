@@ -351,5 +351,99 @@ public sealed class PackageMetadataTests : IDisposable
     Assert.True(snapshotWithFiles.Files.Count > 0);
     Assert.True(snapshotWithFiles.BackupFiles.Count > 0);
   }
+
+  [Fact]
+  public void FileList_ToArray_PreservesOrder_AndReturnsEmptyArrayForNoFiles()
+  {
+    var archive = PackageArchive.Create(_environment.PackageDirectory,
+      new PackageSpec("toarray-pkg") { Files = ["etc/a.conf", "usr/bin/tool"] });
+    using var loaded = _environment.AlpmSession.LoadPackage(archive, full: true, SigLevel.UseDefault);
+
+    var files = loaded.PackageFiles.ToArray();
+    Assert.Equal(["etc/a.conf", "usr/bin/tool"], files.Select(file => file.Name));
+
+    var empty = _environment.Install("empty-filelist-pkg").Files.ToArray();
+    Assert.Same(Array.Empty<PackageFile>(), empty);
+  }
+
+  [Fact]
+  public void ChangelogStream_ChunkedReads_Capabilities_AndDispose()
+  {
+    var body = string.Join('\n', Enumerable.Range(0, 8).Select(index => $"line {index}"));
+    var archive = PackageArchive.Create(_environment.PackageDirectory,
+      new PackageSpec("changelog-stream-pkg") { Changelog = body });
+    using var loaded = _environment.AlpmSession.LoadPackage(archive, full: true, SigLevel.UseDefault);
+    using var stream = loaded.OpenChangelogStream();
+    Assert.NotNull(stream);
+    Assert.True(stream.CanRead);
+    Assert.False(stream.CanSeek);
+    Assert.False(stream.CanWrite);
+
+    using var captured = new MemoryStream();
+    var buffer = new byte[7];
+    int read;
+    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+    {
+      captured.Write(buffer, 0, read);
+    }
+
+    Assert.Equal(Encoding.UTF8.GetBytes(body), captured.ToArray());
+    Assert.Equal(0, stream.Read(Span<byte>.Empty));
+
+    stream.Dispose();
+
+    Assert.False(stream.CanRead);
+    Assert.Throws<ObjectDisposedException>(() => stream.Read(new byte[1], 0, 1));
+    Assert.Throws<ObjectDisposedException>(() => stream.Read(Span<byte>.Empty));
+  }
+
+  [Fact]
+  public void PackageMetadata_InterfaceCollections_AcrossViewLoadedAndSnapshot()
+  {
+    var view = _environment.Install(new PackageSpec("meta-interface-view")
+    {
+      File = "usr/bin/tool",
+      BackupFiles = ["etc/config"],
+      License = "MIT",
+      Group = "base-devel"
+    });
+    IPackageMetadata viewMetadata = view;
+    Assert.NotNull(viewMetadata.Files);
+    Assert.NotNull(viewMetadata.BackupFiles);
+    Assert.Contains(viewMetadata.Files, file => file.Name == "usr/bin/tool");
+    Assert.Equal("etc/config", Assert.Single(viewMetadata.BackupFiles).Name);
+    Assert.Equal("MIT", Assert.Single(viewMetadata.Licenses));
+    Assert.Equal("base-devel", Assert.Single(viewMetadata.Groups));
+
+    var archive = PackageArchive.Create(_environment.PackageDirectory,
+      new PackageSpec("meta-interface-loaded")
+      {
+        File = "usr/bin/tool",
+        BackupFiles = ["etc/config"],
+        License = "MIT",
+        Group = "base-devel"
+      });
+    using var loaded = _environment.AlpmSession.LoadPackage(archive, full: true, SigLevel.UseDefault);
+    IPackageMetadata loadedMetadata = loaded;
+    Assert.NotNull(loadedMetadata.Files);
+    Assert.NotNull(loadedMetadata.BackupFiles);
+    Assert.Contains(loadedMetadata.Files, file => file.Name == "usr/bin/tool");
+    Assert.Equal("etc/config", Assert.Single(loadedMetadata.BackupFiles).Name);
+
+    Assert.Contains(loaded.PackageFiles, file => file.Name == "usr/bin/tool");
+    Assert.Equal("etc/config", Assert.Single(loaded.PackageBackupFiles).Name);
+    Assert.Equal("MIT", Assert.Single(loaded.PackageLicenses));
+    Assert.Equal("base-devel", Assert.Single(loaded.PackageGroups));
+
+    var withoutFiles = (IPackageMetadata)loaded.ToSnapshot();
+    Assert.Null(withoutFiles.Files);
+    Assert.Null(withoutFiles.BackupFiles);
+
+    var withFiles = (IPackageMetadata)loaded.ToSnapshot(includeFiles: true);
+    Assert.NotNull(withFiles.Files);
+    Assert.NotNull(withFiles.BackupFiles);
+    Assert.Contains(withFiles.Files, file => file.Name == "usr/bin/tool");
+    Assert.Equal("etc/config", Assert.Single(withFiles.BackupFiles).Name);
+  }
 }
 

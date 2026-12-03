@@ -8,12 +8,14 @@ public readonly unsafe partial struct PackageView
   /// <summary>The failure-returning seam for <see cref="SetReason" />.</summary>
   internal bool TrySetReason(PackageReason reason, [NotNullWhen(false)] out AlpmFailure? failure)
   {
-    var err = NativeMethods.alpm_pkg_set_reason(BackingStruct, (_alpm_pkgreason_t)reason);
+    var pkgPtr = BackingStruct;
+    // Capture the handle before the call: alpm_pkg_get_db resets pm_errno to OK, which would discard the
+    // WrongArguments code alpm_pkg_set_reason just reported for a sync package.
+    var handlePtr = NativeMethods.alpm_pkg_get_handle(pkgPtr);
+    var err = NativeMethods.alpm_pkg_set_reason(pkgPtr, (_alpm_pkgreason_t)reason);
     if (err != 0)
     {
-      var dbPtr = NativeMethods.alpm_pkg_get_db(BackingStruct);
-      var handlePtr = dbPtr != null ? NativeMethods.alpm_db_get_handle(dbPtr) : null;
-      var rawErrno = handlePtr != null ? (int)NativeMethods.alpm_errno(handlePtr) : 0;
+      var rawErrno = (int)NativeMethods.alpm_errno(handlePtr);
       GC.KeepAlive(_stamp.Domain);
       failure = AlpmFailure.Of(rawErrno, "set package install reason");
       return false;

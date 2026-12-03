@@ -63,6 +63,28 @@ public sealed class PackageTransferTests : IDisposable
     Assert.Equal("orson-view", view.Name);
   }
 
+  [Fact]
+  public void LoadedPackage_ViewAndImplicitConversion_ReadBeforeDispose()
+  {
+    var package = Load("orson-loaded-view");
+
+    Assert.Equal("orson-loaded-view", package.View.Name);
+    Assert.Equal("orson-loaded-view", ((PackageView)package).Name);
+
+    package.Dispose();
+  }
+
+  [Fact]
+  public void LoadedPackage_DisposeTwice_IsSafe()
+  {
+    var package = Load("orson-dispose-twice");
+
+    package.Dispose();
+    package.Dispose();
+
+    Assert.Throws<ObjectDisposedException>(() => package.Name);
+  }
+
   /// <summary>
   /// A view whose owning transaction was released must never reach libalpm. Before the pointer was confined behind
   /// <c>ValidatedPtr</c>, this call handed the stale pointer straight to <c>alpm_add_pkg</c>, so libalpm parsed freed memory

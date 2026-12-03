@@ -72,9 +72,14 @@ public sealed class LifetimeInvalidationTests : IDisposable
   {
     var pkg = _environment.AlpmSession.LoadPackage(Archive("orson-lifetime-handoff"),
       full: true, SigLevel.UseDefault);
+    var viewBeforeHandOver = pkg.View;
 
     using var transaction = _environment.AlpmSession.BeginTransaction();
     var view = transaction.AddPackage(pkg);
+
+    var preHandOverThrown = Assert.Throws<AlpmLifetimeException>(() => viewBeforeHandOver.Name);
+    Assert.Equal("a loaded package", preHandOverThrown.Target);
+    Assert.Equal("the hand-over to a transaction", preHandOverThrown.InvalidatedBy);
 
     Assert.Equal("orson-lifetime-handoff", view.Name);
 
