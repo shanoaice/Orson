@@ -269,6 +269,35 @@ public sealed unsafe class QuestionDispatchTests : IDisposable
     Assert.Throws<AlpmLifetimeException>(() => observedPackage.Value.Name);
   }
 
+  [Fact]
+  public void Dispatch_OutsidePrepareAndSystemUpgrade_LeavesTransactionListsAlive()
+  {
+    using var tx = Session.BeginTransaction();
+    tx.AddPackage(Load("orson-question-outside-prepare", file: "usr/bin/probe"));
+    var added = tx.AddedPackages;
+    Assert.Single(added.ToArray());
+
+    var native = new _alpm_question_t
+    {
+      type_ = _alpm_question_type_t.ALPM_QUESTION_INSTALL_IGNOREPKG
+    };
+    native.install_ignorepkg.install = 0;
+    native.install_ignorepkg.pkg = null;
+
+    var invoked = false;
+    Callbacks.OnInstallIgnorePackage = (ref q) =>
+    {
+      invoked = true;
+      q.Install = false;
+    };
+
+    QuestionCb(QuestionCtx, &native);
+
+    Assert.True(invoked);
+    var surviving = Assert.Single(added.ToArray());
+    Assert.Equal("orson-question-outside-prepare", surviving.Name);
+  }
+
   // =========================================================================
   // 4. Exception Shielding & Defensive Handling
   // =========================================================================

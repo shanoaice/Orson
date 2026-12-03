@@ -89,6 +89,7 @@ public sealed partial class AlpmCallbacks
     {
       _invokeDepth--;
       frame.Invalidate("the callback returned");
+      InvalidateActiveTransactionLists();
     }
   }
 
@@ -249,6 +250,7 @@ public sealed partial class AlpmCallbacks
     finally
     {
       _invokeDepth--;
+      InvalidateActiveTransactionLists();
     }
   }
 

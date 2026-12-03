@@ -427,4 +427,309 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
     Assert.Throws<AlpmLifetimeException>(() => pkgB.Name);
   }
+
+  [Fact]
+  public void TransactionAddedPackages_IsRetiredByAddPackage_WhileReturnedViewSurvives()
+  {
+    var first = _environment.AlpmSession.LoadPackage(Archive("orson-tx-add-1"), full: true, SigLevel.UseDefault);
+    var second = _environment.AlpmSession.LoadPackage(Archive("orson-tx-add-2"), full: true, SigLevel.UseDefault);
+
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    var emptyAdded = tx.AddedPackages;
+    Assert.Empty(emptyAdded.ToArray());
+
+    var firstView = tx.AddPackage(first);
+    var emptyThrown = Assert.Throws<AlpmLifetimeException>(emptyAdded.ToArray);
+    Assert.Equal("the transaction added-packages list", emptyThrown.Target);
+    Assert.Equal("Transaction.AddPackage()", emptyThrown.InvalidatedBy);
+
+    var oneAdded = tx.AddedPackages;
+    Assert.Single(oneAdded.ToArray());
+
+    _ = tx.AddPackage(second);
+    Assert.Throws<AlpmLifetimeException>(oneAdded.ToArray);
+    Assert.Equal("orson-tx-add-1", firstView.Name);
+    Assert.Equal(2, tx.AddedPackages.ToArray().Length);
+  }
+
+  [Fact]
+  public void TransactionRemovedPackages_IsRetiredByRemovePackage()
+  {
+    Install("orson-tx-remove-target");
+    var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-remove-target");
+    Assert.NotNull(installed);
+
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    var beforeRemove = tx.RemovedPackages;
+    Assert.Empty(beforeRemove.ToArray());
+
+    tx.RemovePackage(installed.Value);
+
+    var thrown = Assert.Throws<AlpmLifetimeException>(beforeRemove.ToArray);
+    Assert.Equal("the transaction removed-packages list", thrown.Target);
+    Assert.Equal("Transaction.RemovePackage()", thrown.InvalidatedBy);
+    Assert.Single(tx.RemovedPackages.ToArray());
+  }
+
+  [Fact]
+  public void TransactionLists_AreRetiredByPrepare_OnSuccessAndFailure()
+  {
+    Install("orson-tx-prep-remove");
+    var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-prep-remove");
+    Assert.NotNull(installed);
+
+    using (var tx = _environment.AlpmSession.BeginTransaction())
+    {
+      var loaded = _environment.AlpmSession.LoadPackage(Archive("orson-tx-prep-add"), full: true, SigLevel.UseDefault);
+      var directView = tx.AddPackage(loaded);
+      tx.RemovePackage(installed.Value);
+
+      var addedBefore = tx.AddedPackages;
+      var removedBefore = tx.RemovedPackages;
+      Assert.Single(addedBefore.ToArray());
+      Assert.Single(removedBefore.ToArray());
+
+      tx.Prepare();
+
+      var addedThrown = Assert.Throws<AlpmLifetimeException>(addedBefore.ToArray);
+      Assert.Equal("Transaction.Prepare()", addedThrown.InvalidatedBy);
+      var removedThrown = Assert.Throws<AlpmLifetimeException>(removedBefore.ToArray);
+      Assert.Equal("Transaction.Prepare()", removedThrown.InvalidatedBy);
+
+      Assert.Equal("orson-tx-prep-add", directView.Name);
+      Assert.Single(tx.AddedPackages.ToArray());
+      Assert.Single(tx.RemovedPackages.ToArray());
+    }
+
+    using (var failingTx = _environment.AlpmSession.BeginTransaction())
+    {
+      var broken = _environment.AlpmSession.LoadPackage(
+        Archive("orson-tx-prep-fail", depend: "missing-prepare-dep"),
+        full: true,
+        SigLevel.UseDefault);
+      failingTx.AddPackage(broken);
+
+      var addedBeforeFailure = failingTx.AddedPackages;
+      Assert.False(failingTx.TryPrepare(out _));
+
+      var thrown = Assert.Throws<AlpmLifetimeException>(addedBeforeFailure.ToArray);
+      Assert.Equal("Transaction.Prepare()", thrown.InvalidatedBy);
+    }
+  }
+
+  [Fact]
+  public void TransactionAddedPackages_IsRetiredBySystemUpgrade()
+  {
+    Install("orson-tx-sysupg");
+    var dbpath = _environment.AlpmSession.Options.DatabasePath;
+    PackageArchive.CreateSyncDatabase(dbpath, "repo-tx-sysupg", "orson-tx-sysupg", "grp", version: "2.0-1");
+    _ = _environment.AlpmSession.RegisterSyncDatabase("repo-tx-sysupg", SigLevel.UseDefault);
+
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    var beforeUpgrade = tx.AddedPackages;
+
+    tx.SystemUpgrade();
+
+    var thrown = Assert.Throws<AlpmLifetimeException>(beforeUpgrade.ToArray);
+    Assert.Equal("Transaction.SystemUpgrade()", thrown.InvalidatedBy);
+    var upgraded = Assert.Single(tx.AddedPackages.ToArray());
+    Assert.Equal("orson-tx-sysupg", upgraded.Name);
+  }
+
+  [Fact]
+  public void TransactionLists_CapturedInCallback_AreRetiredWhenCallbackReturns()
+  {
+    Install("orson-cb-dep");
+
+    AlpmList<PackageView>? capturedInQuestion = null;
+    AlpmList<PackageView>? capturedInResolveStart = null;
+    var questionListWasStaleAtResolveDone = false;
+    var eventListWasStaleAtResolveDone = false;
+
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    tx.AddPackage(_environment.AlpmSession.LoadPackage(
+      Archive("orson-cb-good", depend: "orson-cb-dep"),
+      full: true,
+      SigLevel.UseDefault));
+    tx.AddPackage(_environment.AlpmSession.LoadPackage(
+      Archive("orson-cb-broken", depend: "missing-cb-dep"),
+      full: true,
+      SigLevel.UseDefault));
+
+    _environment.AlpmSession.Callbacks.OnRemoveUnresolvablePackages = (ref q) =>
+    {
+      capturedInQuestion = tx.AddedPackages;
+      Assert.Equal(2, capturedInQuestion.ToArray().Length);
+      q.Skip = true;
+    };
+    _environment.AlpmSession.Callbacks.EventHandler = ev =>
+    {
+      if (ev is AlpmEvent.ResolveDepsStart)
+      {
+        capturedInResolveStart = tx.AddedPackages;
+      }
+      else if (ev is AlpmEvent.ResolveDepsDone)
+      {
+        if (capturedInQuestion is not null)
+        {
+          try
+          {
+            _ = capturedInQuestion.ToArray();
+          }
+          catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
+          {
+            questionListWasStaleAtResolveDone = true;
+          }
+        }
+
+        if (capturedInResolveStart is not null)
+        {
+          try
+          {
+            _ = capturedInResolveStart.ToArray();
+          }
+          catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
+          {
+            eventListWasStaleAtResolveDone = true;
+          }
+        }
+      }
+    };
+
+    try
+    {
+      tx.Prepare();
+
+      Assert.True(questionListWasStaleAtResolveDone);
+      Assert.True(eventListWasStaleAtResolveDone);
+      Assert.NotNull(capturedInQuestion);
+      Assert.NotNull(capturedInResolveStart);
+      Assert.Throws<AlpmLifetimeException>(capturedInQuestion.ToArray);
+      Assert.Throws<AlpmLifetimeException>(capturedInResolveStart.ToArray);
+
+      var surviving = Assert.Single(tx.AddedPackages.ToArray());
+      Assert.Equal("orson-cb-good", surviving.Name);
+    }
+    finally
+    {
+      _environment.AlpmSession.Callbacks.EventHandler = null;
+      _environment.AlpmSession.Callbacks.OnRemoveUnresolvablePackages = null;
+    }
+  }
+
+  [Fact]
+  public void TransactionLists_ThrowAlpmLifetimeException_AfterCommitBeforeDispose()
+  {
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    var loaded = _environment.AlpmSession.LoadPackage(Archive("orson-tx-post-commit"), full: true, SigLevel.UseDefault);
+    tx.AddPackage(loaded);
+    tx.Prepare();
+    tx.Commit();
+
+    var addedThrown = Assert.Throws<AlpmLifetimeException>(() => tx.AddedPackages);
+    Assert.Equal("the transaction", addedThrown.Target);
+    Assert.Equal("Transaction.Commit()", addedThrown.InvalidatedBy);
+
+    var removedThrown = Assert.Throws<AlpmLifetimeException>(() => tx.RemovedPackages);
+    Assert.Equal("the transaction", removedThrown.Target);
+    Assert.Equal("Transaction.Commit()", removedThrown.InvalidatedBy);
+  }
+
+  [Fact]
+  public void TransactionRemovedPackages_CapturedInLogCallback_DuringPrepare_IsRetiredWhenCallbackReturns()
+  {
+    Install("orson-log-dep-1");
+    Install("orson-log-dep-2");
+    Install("orson-log-app-1", depend: "orson-log-dep-1");
+    Install("orson-log-app-2", depend: "orson-log-dep-2");
+
+    var localDb = _environment.AlpmSession.GetLocalDatabase();
+    using var tx = _environment.AlpmSession.BeginTransaction(TransactionFlags.Unneeded);
+    tx.RemovePackage(localDb.GetPackage("orson-log-dep-1")!.Value);
+    tx.RemovePackage(localDb.GetPackage("orson-log-dep-2")!.Value);
+
+    AlpmList<PackageView>? capturedInFirstLog = null;
+    var warningCount = 0;
+    var staleAtSecondWarning = false;
+
+    _environment.AlpmSession.Callbacks.LogHandler = (level, messageUtf8) =>
+    {
+      if (level != LogLevel.Warning || messageUtf8.IsEmpty) return;
+
+      warningCount++;
+      if (warningCount == 1)
+      {
+        capturedInFirstLog = tx.RemovedPackages;
+        Assert.Single(capturedInFirstLog.ToArray());
+      }
+      else if (warningCount == 2 && capturedInFirstLog is not null)
+      {
+        try
+        {
+          _ = capturedInFirstLog.ToArray();
+        }
+        catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
+        {
+          staleAtSecondWarning = true;
+        }
+      }
+    };
+
+    try
+    {
+      tx.Prepare();
+
+      Assert.Equal(2, warningCount);
+      Assert.True(staleAtSecondWarning);
+      Assert.NotNull(capturedInFirstLog);
+      Assert.Throws<AlpmLifetimeException>(capturedInFirstLog.ToArray);
+      Assert.Empty(tx.RemovedPackages.ToArray());
+    }
+    finally
+    {
+      _environment.AlpmSession.Callbacks.LogHandler = null;
+    }
+  }
+
+  [Fact]
+  public void TransactionLists_StayAliveAcrossUnrelatedCallbacks_OutsidePrepareAndSystemUpgrade()
+  {
+    using var tx = _environment.AlpmSession.BeginTransaction();
+    tx.AddPackage(_environment.AlpmSession.LoadPackage(
+      Archive("orson-unrelated-cb"),
+      full: true,
+      SigLevel.UseDefault));
+
+    var added = tx.AddedPackages;
+    Assert.Single(added.ToArray());
+
+    var sawEvent = false;
+    var sawLog = false;
+    var callbacks = _environment.AlpmSession.Callbacks;
+    var previousLevels = callbacks.EnabledLogLevels;
+    callbacks.EnabledLogLevels = LogLevel.Error | LogLevel.Warning | LogLevel.Debug;
+    callbacks.EventHandler = _ => sawEvent = true;
+    callbacks.LogHandler = (_, _) => sawLog = true;
+    callbacks.FetchHandler = (_, _, _) => FetchResult.Error;
+
+    try
+    {
+      _ = _environment.AlpmSession.TryFetchPackageUrls(
+        ["http://127.0.0.1:1/orson-unrelated-1.0-1-x86_64.pkg.tar.zst"],
+        out _,
+        out _);
+
+      Assert.True(sawEvent);
+      Assert.True(sawLog);
+      var surviving = Assert.Single(added.ToArray());
+      Assert.Equal("orson-unrelated-cb", surviving.Name);
+    }
+    finally
+    {
+      callbacks.FetchHandler = null;
+      callbacks.LogHandler = null;
+      callbacks.EventHandler = null;
+      callbacks.EnabledLogLevels = previousLevels;
+    }
+  }
 }

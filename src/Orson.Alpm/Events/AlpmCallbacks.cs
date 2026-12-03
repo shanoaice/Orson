@@ -229,6 +229,20 @@ public sealed partial class AlpmCallbacks
   }
 
   /// <summary>
+  /// Retires borrowed transaction list views when a callback exits during <c>Prepare</c> or <c>SystemUpgrade</c>,
+  /// so views taken mid-operation cannot outlive native list replacement.
+  /// </summary>
+  private void InvalidateActiveTransactionLists()
+  {
+    if (!_session.Disposed &&
+        _session.CurrentTransaction is { IsMutatingPackageLists: true } tx &&
+        tx.Lifetime.IsAlive)
+    {
+      tx.InvalidatePackageLists("the callback returned");
+    }
+  }
+
+  /// <summary>
   /// Releases the callback ctx handle and returns rented string buffers to shared pools.
   /// Deliberately internal: owned by AlpmSession, which releases it only once alpm_release returns.
   /// </summary>

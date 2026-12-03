@@ -159,8 +159,14 @@ internal enum LifetimeFacet
   /// <summary>The database's package and group caches, released when <c>alpm_db_update</c> clears <c>pkgcache</c>.</summary>
   PackageCache = 2,
 
+  /// <summary>The transaction's target addition list (<c>alpm_trans_get_add</c>), mutated or freed by add, sysupgrade, and prepare.</summary>
+  TransactionAddedPackages = 3,
+
+  /// <summary>The transaction's target removal list (<c>alpm_trans_get_remove</c>), mutated or freed by remove and prepare.</summary>
+  TransactionRemovedPackages = 4,
+
   /// <summary>The number of facets. Not a facet itself.</summary>
-  Count = 3,
+  Count = 5,
 }
 
 /// <summary>

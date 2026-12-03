@@ -37,6 +37,7 @@ public sealed partial class AlpmCallbacks
     finally
     {
       callback._invokeDepth--;
+      callback.InvalidateActiveTransactionLists();
     }
   }
 
