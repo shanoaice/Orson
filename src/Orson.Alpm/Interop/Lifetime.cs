@@ -40,7 +40,7 @@ namespace Orson.Alpm;
 /// <para>
 /// A stamp is two levels deep, which is what libalpm itself offers: a view's validity depends on its own resource (a
 /// database, a transaction, a loaded package, or a callback frame) and on the session at the root. Some resources also
-/// have parts that are released independently of the resource - a database's server list is replaced or shortened without
+/// have parts that are released independently of the resource - a database's package cache is cleared without
 /// touching the database - so a child domain can own facets (<see cref="LifetimeFacet" />). A facet is not a third stamp
 /// level: its stamp records the facet and the root, and its parent's invalidation cascades into it. The facet is drawn
 /// below its parent because that is where its memory comes from, not because a check walks through the parent.
@@ -150,23 +150,14 @@ internal sealed class RootLifetime : Lifetime
 /// </remarks>
 internal enum LifetimeFacet
 {
-  /// <summary>The database's server list (<c>alpm_db_get_servers</c>), released by adding, removing, or replacing a server.</summary>
-  Servers = 0,
-
-  /// <summary>The database's cache-server list (<c>alpm_db_get_cache_servers</c>), released by the cache-server operations.</summary>
-  CacheServers = 1,
-
   /// <summary>The database's package and group caches, released when <c>alpm_db_update</c> clears <c>pkgcache</c>.</summary>
-  PackageCache = 2,
-
-  /// <summary>The transaction's target addition list (<c>alpm_trans_get_add</c>), mutated or freed by add, sysupgrade, and prepare.</summary>
-  TransactionAddedPackages = 3,
+  PackageCache = 0,
 
   /// <summary>The transaction's target removal list (<c>alpm_trans_get_remove</c>), mutated or freed by remove and prepare.</summary>
-  TransactionRemovedPackages = 4,
+  TransactionRemovedPackages = 1,
 
   /// <summary>The number of facets. Not a facet itself.</summary>
-  Count = 5,
+  Count = 2,
 }
 
 /// <summary>

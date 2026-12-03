@@ -20,7 +20,7 @@ public sealed unsafe partial class SyncDatabase : Database
 
   /// <summary>
   /// Sync-database package and group caches are freed independently by <see cref="Update" />, leaving the database
-  /// handle and its server lists alive.
+  /// handle and its server and cache-server snapshots usable.
   /// </summary>
   internal override ChildLifetime CacheLifetime
     => Lifetime.Facet(LifetimeFacet.PackageCache, Lifetime.Target);

@@ -4,24 +4,32 @@
 status: accepted
 ---
 
-A database has parts that are released independently of it. `alpm_db_set_servers` frees the list
-it replaces, `alpm_db_add_server` assigns a new list head through `alpm_list_add`, and
-`alpm_db_remove_server` frees the matching node through `alpm_list_remove_str`, which may also
-replace the head. A view taken before one of those calls walks a list that libalpm has already
-freed or re-linked. The wrapper handled that by invalidating the whole database domain, which also
-retired every package view issued from it, although nothing about the packages had changed.
+Some resources have parts that are released independently of the resource itself. `alpm_db_update`
+clears a sync database's package and group caches without freeing the database handle. A
+transaction's `Prepare` rewrites `trans->remove` and frees the entries it drops without releasing
+the transaction. A view taken before one of those calls walks memory libalpm has already freed or
+replaced. Invalidating the whole resource domain instead would also retire every unrelated view
+issued from it - every package view of a database that is only refreshing its cache, or every
+added-package view of a transaction that is only preparing a removal.
 
 The decision is that such a part is a **facet**: a child domain in its own right, owned by the
 domain of the resource it belongs to, and retired by the operation that releases it. The database's
-server list and its cache-server list are the first two facets. A facet is issued by
+package cache and the transaction's removed-package list are the facets. A facet is issued by
 `ChildLifetime.Facet`, retired by `InvalidateFacet`, and cascaded into when its owner is
 invalidated.
+
+Not every independently released list needs a facet. When the accessor can copy the list out before
+it returns, no view survives the native call, and the wrapper returns a managed snapshot instead.
+The sync-database list, a database's server and cache-server lists, and a transaction's
+added-package list use this shape. They retain no native pointer, so there is nothing to invalidate.
+A facet is for a list whose **elements** still borrow native memory and whose native list is
+replaced or freed by an operation the caller can invoke later.
 
 The stamp stays two levels deep. A facet's stamp records the facet and the session root, exactly as
 a child domain's stamp records the domain and the root. It does not record the owner, because the
 owner's invalidation cascades into the facet and the root comparison already covers the session.
-Invalidating the server list therefore costs one increment, and checking a server-list view still
-costs two integer comparisons. When the database itself goes away, `ChildLifetime.Invalidate`
+Invalidating the package cache therefore costs one increment, and checking a package-cache view
+still costs two integer comparisons. When the resource itself goes away, `ChildLifetime.Invalidate`
 retires every facet before the caller frees the native memory, so no facet outlives the memory it
 describes. The facet is drawn below its owner because that is where its memory comes from, not
 because a check walks through the owner.
@@ -38,8 +46,8 @@ adds no field to the type, does not touch the release path, and does not affect 
 **A third stamp level.** Give every child domain a fixed slot for its owner, so a stamp compares the
 root, the owner, and the resource. That is 48 bytes instead of 32 for *every* view, and a third
 comparison on *every* check, including the package views that have no facet beneath them. It also
-makes the depth a choice this library makes rather than a fact it reports, and libalpm has exactly
-one such owner-of-an-owner relationship: the server lists are fields of the database struct.
+makes the depth a choice this library makes rather than a fact it reports, while every facet that
+remains hangs below a database or transaction domain and is covered by that owner's cascade.
 
 **A token chain.** Each stamp holds its ancestor chain and walks it. This was the previous design,
 and it was replaced deliberately: it allocates once per view, and `GetPackageCache` issues one view
@@ -57,8 +65,13 @@ and an allocation for the same reason.
 ## Consequences
 
 - A read path calls `Lifetime.Facet`; a write path calls `Lifetime.InvalidateFacet`. A view taken
-  before the write reports the write through `AlpmLifetimeException`, and a database that is only
-  having its server list rewritten keeps its package views.
+  before the write reports the write through `AlpmLifetimeException`. Invalidation stays narrow: a
+  database that refreshes its package cache keeps its wrapper and its server-list snapshots usable,
+  and a transaction that prepares retires its captured removed-package views while leaving
+  added-package snapshots readable.
+- Snapshot accessors allocate a managed array and copy the values out. That is the deliberate price
+  of removing a lifetime dependency from a cold list accessor; ADR 0020's tiering decides whether a
+  particular accessor may pay it.
 - Each child domain costs one reference (null until a facet is issued), one array per domain that
   issues facets, and one small object per facet. A facet call is one array index; an invalidation of
   a domain without facets is one null check.
