@@ -6,7 +6,7 @@
 
 ## 1. Decision Summary
 
-The C# layer should expose an internal, failure-returning bridge to `Pacpar.Alpm.FSharp` through `InternalsVisibleTo`.
+The C# layer should expose an internal, failure-returning bridge to `Orson.Alpm.FSharp` through `InternalsVisibleTo`.
 Every operation that can report an expected ALPM operation failure gets a `TryX` method using `out value, out failure`;
 the existing public C# methods remain exception-based facades over the same implementation.
 
@@ -30,20 +30,20 @@ See [ADR 0001](../../docs/adr/0001-fsharp-interop-boundary-and-try-seam.md).
 
 | Project/file                                                                   | Current state                                 | Required change                                                                                   |
 |--------------------------------------------------------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------------------------|
-| [`Pacpar.Alpm.csproj`](Pacpar.Alpm.csproj)                                     | exposes internals to `Pacpar.Alpm.Tests` only | add `<InternalsVisibleTo Include="Pacpar.Alpm.FSharp" />`                                         |
-| [`Pacpar.Alpm.FSharp.fsproj`](../Pacpar.Alpm.FSharp/Pacpar.Alpm.FSharp.fsproj) | has no C# project reference                   | add a `ProjectReference` to `Pacpar.Alpm`; add an F# interop translation file before `Library.fs` |
-| [`Pacpar.slnx`](../../Pacpar.slnx)                                             | already includes both projects                | no solution change expected                                                                       |
+| [`Orson.Alpm.csproj`](Orson.Alpm.csproj)                                       | exposes internals to `Orson.Alpm.Tests`, `Orson.Benchmarks`, and `Orson.Alpm.FSharp` | none                                                                                              |
+| [`Orson.Alpm.FSharp.fsproj`](../Orson.Alpm.FSharp/Orson.Alpm.FSharp.fsproj)     | references `Orson.Alpm`                                                      | add the F# interop translation modules                                                             |
+| [`Orson.slnx`](../../Orson.slnx)                                               | includes `Orson.Alpm` and `Orson.Alpm.FSharp`                                | no solution change expected                                                                       |
 
 The friend-assembly name must exactly match the F# assembly name. If either package is strong-named later, the
 `InternalsVisibleTo` entry must include the public key.
 
 ## 3. C# Code Impact
 
-### 3.1 `Alpm.cs`
+### 3.1 `AlpmSession.cs`
 
 Add failure-returning core operations for:
 
-- `Alpm` creation: `alpm_initialize` writes an out-error and returns a nullable handle.
+- `AlpmSession` acquisition: `alpm_initialize` writes an out-error and returns a nullable handle.
 - `LoadPackage`: return code plus handle errno.
 - `GetLocalDatabase` and `GetSyncDatabases`: pointer result plus current handle errno.
 - `RegisterSyncDatabase`: nullable database pointer plus current handle errno.
@@ -138,18 +138,18 @@ re-classify errno.
 
 ## 4. Bridge Contract
 
-The bridge lives under `Pacpar.Alpm.Internal` and is available to F# through the friend assembly. It uses `Try*` methods
+The bridge lives under `Orson.Alpm.Internal` and is available to F# through the friend assembly. It uses `Try*` methods
 with an explicit nullable failure output:
 
 ```csharp
-internal static bool TryCreate(
+internal static bool TryAcquire(
   string root,
   string dbpath,
-  out Alpm? value,
+  out AlpmSession? session,
   out AlpmFailure? failure);
 
 internal static bool TryLoad(
-  Alpm session,
+  AlpmSession session,
   string filename,
   bool full,
   SigLevel level,
@@ -210,7 +210,7 @@ payload.
 ### Risks
 
 1. `InternalsVisibleTo` grants access to all internals, not only the bridge. Keep F# references confined to
-   `Pacpar.Alpm.Internal` and review that boundary explicitly.
+   `Orson.Alpm.Internal` and review that boundary explicitly.
 2. A stable `AlpmFailureCode` mapping must be tested for every known generated errno, with a deliberate `UnknownNative`
    fallback.
 3. Transaction payload ownership is the highest-risk path. Wrong element destructors can abort the process, so the
@@ -230,7 +230,7 @@ payload.
    transaction groups.
 5. Add one F# interop translation module, then expose operation-specific F# error unions above it.
 6. Add C# facade/core parity tests and F# `Result`/`option`/`Result<bool, _>` tests.
-7. Run host tests with `dotnet test src/Pacpar.Alpm.Tests/Pacpar.Alpm.Tests.csproj`. The suite is hermetic - every test
+7. Run host tests with `dotnet test tests/Orson.Alpm.Tests/Orson.Alpm.Tests.csproj`. The suite is hermetic - every test
    that touches libalpm does so against an `IsolatedAlpmEnvironment` - so no filter is needed to keep the host safe. Use
    BenchmarkDotNet only for any claimed performance benefit; do not use stopwatch measurements.
 
@@ -243,6 +243,6 @@ logic.
 
 ## References
 
-- [F# wrapper design](../Pacpar.Alpm.FSharp/DESIGN.md)
+- [F# wrapper design](../Orson.Alpm.FSharp/DESIGN.md)
 - [Glossary](../../GLOSSARY.md)
 - [ADR 0001: F# interop boundary and Try seam](../../docs/adr/0001-fsharp-interop-boundary-and-try-seam.md)

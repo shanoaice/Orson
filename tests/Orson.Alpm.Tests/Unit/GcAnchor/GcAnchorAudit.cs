@@ -373,7 +373,7 @@ internal static class GcAnchorAudit
     var reason = ownership switch
     {
       OwnershipClass.Strong => proof,
-      OwnershipClass.Token => proof + "; ownership reaches the native memory only through a Lifetime? token that may be null",
+      OwnershipClass.Token => proof + "; ownership reaches the native memory only through a lifetime token that IL cannot prove is live",
       _ => proof + "; but `this` owns no SafeHandle and no lifetime token, so keeping it alive may not keep the memory alive",
     };
     return new HazardSite(type.Name, method.Name, hazard.Offset, kind, detail, mechanism, verdict, reason);

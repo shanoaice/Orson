@@ -64,11 +64,11 @@ FileList | 1 | KeepAlive proven | get_Item calls GC.KeepAlive(this) before retur
 
 Group | 4 | delegated Factory plus a parameter-owned call | Factory(void*, Lifetime) receives the group pointer as a parameter and copies the name and package list out. FindPackages anchors the dbs parameter through TransientAlpmListAllocator and Database.ResolveLifetime - which reads each database's pointer and keeps dbs may-live across the native call - and calls GC.KeepAlive(this) on a Group that owns no native memory.
 
-LoadedPackage | 1 | owns the handle it is handed | The constructor takes the native pointer and its child lifetime token from Alpm.LoadPackage, which registers the pointer in the session registry for cleanup. The base constructor receives the pointer, and LoadedPackage.Dispose / Disown manage its lifecycle without a finalizer.
+LoadedPackage | 1 | owns the handle it is handed | The internal constructor takes the native pointer and a non-nullable ChildLifetime from AlpmSession.LoadPackage, which registers the pointer in the session registry for cleanup. LoadedPackage.View and LoadedPackage.ToSnapshot check ownership, and LoadedPackage.Dispose / Disown manage the pointer without a finalizer.
 
 PackageFile | 1 | delegated to caller | Factory(void*) receives the file entry as a parameter. PackageFile is an eager snapshot struct that copies mode, size and name out and retains no pointer.
 
-PackageVersion.CompareTo | 1 | owns no native memory | The type holds only a managed string. CompareTo marshals both operands into Utf8Buffer instances for the duration of alpm_pkg_vercmp, so no finalizer of this type could free what this call reads.
+PackageVersion.CompareTo | 1 | owns no native memory | The type stores its UTF-8 bytes inline (up to 31 bytes) or in a managed byte array, and holds no native pointer. CompareTo marshals both operands into Utf8Buffer instances for the duration of alpm_pkg_vercmp, so no finalizer of this type could free what this call reads.
 PackageView | 4 | delegated to caller | Factory(void*, Lifetime) receives the package pointer as a parameter. The constructor only stores the pointer and the token; it dereferences nothing, so the caller's view keeps both alive.
 
 LoadedPackageRegistry.Unregister | 1 | delegated to caller | the native pointer is a method parameter: the anchoring obligation belongs to the call site
@@ -78,7 +78,7 @@ AlpmSession.get_Version | 1 | static library call | alpm_version takes no handle
 
 AlpmSession.get_Capabilities | 1 | static library call | alpm_capabilities takes no handle and returns a bitmask of compile-time capabilities.
 
-AlpmSession.ResolveDependency | 1 | token-carrying construction and database lookup | alpm_pkg_get_db and alpm_db_get_name resolve the owning database from the caller's databases, and the constructed PackageView receives that database's child lifetime token.
+AlpmSession.ResolveDependency | 1 | token-carrying construction and database lookup | alpm_pkg_get_db identifies the owning database, and Database.ResolveLifetime matches it against the caller's database wrappers; the constructed PackageView receives that database's child lifetime token.
 
 PackageChangelogStream | 2 | receiver on stack | PackageChangelogStream holds the owning PackageView instance, which roots the database or handle lifetime token for the package across changelog read and close operations.
 

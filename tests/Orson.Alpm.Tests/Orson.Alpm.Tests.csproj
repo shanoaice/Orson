@@ -16,7 +16,7 @@
     The va_list forwarding test needs a C caller: C# cannot materialise a va_list, so
     native/orson_log_shim_test.c plays the role of libalpm firing alpm_cb_log. This stays in the
     test project on purpose: the library itself ships no native artifact, because it expands the
-    va_list with libc's vasprintf (see LogMessageFormatter).
+    va_list with vsnprintf on x64/arm64 and falls back to vasprintf elsewhere (see LogMessageFormatter).
   -->
   <PropertyGroup>
     <OrsonTestNativeSource>$(MSBuildThisFileDirectory)native/orson_log_shim_test.c</OrsonTestNativeSource>

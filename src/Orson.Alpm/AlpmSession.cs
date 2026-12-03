@@ -301,10 +301,10 @@ public sealed partial class AlpmSession : IDisposable
   /// The transaction's flags. The default, <c>0</c>, is libalpm's fully-checked mode - see
   /// <see cref="TransactionFlags" /> for what each deviation from it means.
   /// </param>
-  /// <returns>The new transaction, or the active one this call joined.</returns>
+  /// <returns>The new transaction.</returns>
   /// <remarks>
-  /// libalpm initializes at most one transaction per handle, so an active transaction is joined instead of a second
-  /// native one being refused.
+  /// libalpm initializes at most one transaction per handle. This method does not join an active transaction; it
+  /// throws instead, and the caller must dispose the active transaction before starting another.
   /// </remarks>
   /// <exception cref="InvalidOperationException">
   /// A transaction is already active on this session. Dispose the active transaction before starting another.

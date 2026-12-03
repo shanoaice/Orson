@@ -690,7 +690,7 @@ internal static class SessionCore
 internal static class PackageCore
 {
   internal static bool TryLoad(
-    Alpm session,
+    AlpmSession session,
     string filename,
     bool full,
     SigLevel level,
