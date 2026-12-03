@@ -26,7 +26,7 @@ public sealed class AlpmStringList : AlpmList<string>
   private static unsafe string StringFactory(void* data, Lifetime lifetime)
     => NativeString.FromNative((nint)data) ?? string.Empty;
 
-  private static unsafe string BareStringFactory(void* data)
+  internal static unsafe string BareStringFactory(void* data)
     => NativeString.FromNative((nint)data) ?? string.Empty;
 
   /// <summary>

@@ -43,33 +43,26 @@ public sealed unsafe partial class SyncDatabase : Database
   }
 
   /// <summary>The servers configured for this database; empty when none are set.</summary>
-  /// <remarks>
-  /// The list is borrowed from the database and is never freed by the view. Adding, removing, or replacing a server
-  /// retires the view, because libalpm frees or re-links that list in place; the database's package views are unaffected.
-  /// The next read binds a fresh view to the rebuilt list.
-  /// </remarks>
-  public AlpmStringList Servers
+  public IReadOnlyList<string> Servers
   {
     get
     {
       var servers = NativeMethods.alpm_db_get_servers(ValidatedPtr);
-      return new AlpmStringList(servers, Lifetime.Facet(LifetimeFacet.Servers, "the server list"));
+      var result = NativeListMarshal.MaterializeBorrowed(servers, &AlpmStringList.BareStringFactory);
+      GC.KeepAlive(this);
+      return result;
     }
   }
 
   /// <summary>The cache servers configured for this database; empty when none are set.</summary>
-  /// <remarks>
-  /// The list is borrowed from the database and is never freed by the view. The cache-server operations retire the
-  /// view for the same reason the server operations retire <see cref="Servers" />, and the server list is unaffected by
-  /// them.
-  /// </remarks>
-  public AlpmStringList CacheServers
+  public IReadOnlyList<string> CacheServers
   {
     get
     {
       var servers = NativeMethods.alpm_db_get_cache_servers(ValidatedPtr);
-      return new AlpmStringList(servers,
-        Lifetime.Facet(LifetimeFacet.CacheServers, "the cache-server list"));
+      var result = NativeListMarshal.MaterializeBorrowed(servers, &AlpmStringList.BareStringFactory);
+      GC.KeepAlive(this);
+      return result;
     }
   }
 
@@ -90,7 +83,6 @@ public sealed unsafe partial class SyncDatabase : Database
       throw AlpmFailure.Of(rawErrno, "add server").ToException();
     }
 
-    Lifetime.InvalidateFacet(LifetimeFacet.Servers, "Database.AddServer");
     GC.KeepAlive(this);
   }
 
@@ -113,13 +105,7 @@ public sealed unsafe partial class SyncDatabase : Database
     }
 
     GC.KeepAlive(this);
-    var removed = ret == 0;
-    if (removed)
-    {
-      Lifetime.InvalidateFacet(LifetimeFacet.Servers, "Database.RemoveServer");
-    }
-
-    return removed;
+    return ret == 0;
   }
 
   /// <summary>Sets the complete list of download servers for this database.</summary>
@@ -138,7 +124,6 @@ public sealed unsafe partial class SyncDatabase : Database
       throw AlpmFailure.Of(rawErrno, "set servers").ToException();
     }
 
-    Lifetime.InvalidateFacet(LifetimeFacet.Servers, "Database.SetServers");
     GC.KeepAlive(this);
   }
 
@@ -159,7 +144,6 @@ public sealed unsafe partial class SyncDatabase : Database
       throw AlpmFailure.Of(rawErrno, "add cache server").ToException();
     }
 
-    Lifetime.InvalidateFacet(LifetimeFacet.CacheServers, "Database.AddCacheServer");
     GC.KeepAlive(this);
   }
 
@@ -182,13 +166,7 @@ public sealed unsafe partial class SyncDatabase : Database
     }
 
     GC.KeepAlive(this);
-    var removed = ret == 0;
-    if (removed)
-    {
-      Lifetime.InvalidateFacet(LifetimeFacet.CacheServers, "Database.RemoveCacheServer");
-    }
-
-    return removed;
+    return ret == 0;
   }
 
   /// <summary>Sets the complete list of download cache servers for this database.</summary>
@@ -207,7 +185,6 @@ public sealed unsafe partial class SyncDatabase : Database
       throw AlpmFailure.Of(rawErrno, "set cache servers").ToException();
     }
 
-    Lifetime.InvalidateFacet(LifetimeFacet.CacheServers, "Database.SetCacheServers");
     GC.KeepAlive(this);
   }
 

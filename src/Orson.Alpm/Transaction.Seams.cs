@@ -26,7 +26,7 @@ public sealed partial class Transaction
   internal unsafe bool TryPrepare([NotNullWhen(false)] out AlpmFailure? failure)
   {
     ThrowIfDisposed();
-    InvalidatePackageLists("Transaction.Prepare()");
+    InvalidateRemovedPackagesList("Transaction.Prepare()");
 
     _alpm_list_t* errData = null;
 
@@ -49,8 +49,8 @@ public sealed partial class Transaction
     finally
     {
       _listMutationDepth--;
-      // Retire any list views captured inside callbacks before alpm_trans_prepare rewrote trans->add/remove.
-      InvalidatePackageLists("Transaction.Prepare()");
+      // Retire any removed-package views captured inside callbacks before or during alpm_trans_prepare.
+      InvalidateRemovedPackagesList("Transaction.Prepare()");
     }
   }
 
@@ -70,7 +70,7 @@ public sealed partial class Transaction
       failure = AlpmFailure.Of(_session.Handle, "add package");
       return false;
     }
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionAddedPackages, "Transaction.AddPackage()");
+
     failure = null;
     return true;
   }
@@ -101,7 +101,6 @@ public sealed partial class Transaction
     // the transaction's token: the package lives exactly as long as the transaction owns it.
     view = new PackageView(pkg.BackingStruct, Lifetime);
     pkg.Disown();
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionAddedPackages, "Transaction.AddPackage()");
     failure = null;
     return true;
   }
@@ -123,7 +122,6 @@ public sealed partial class Transaction
       return false;
     }
 
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionRemovedPackages, "Transaction.RemovePackage()");
     failure = null;
     return true;
   }
@@ -132,25 +130,16 @@ public sealed partial class Transaction
   internal bool TrySystemUpgrade(bool enableDowngrade, [NotNullWhen(false)] out AlpmFailure? failure)
   {
     ThrowIfDisposed();
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionAddedPackages, "Transaction.SystemUpgrade()");
-    _listMutationDepth++;
-    try
+    var err = NativeMethods.alpm_sync_sysupgrade(_session.Handle, enableDowngrade ? 1 : 0);
+    if (err != 0)
     {
-      var err = NativeMethods.alpm_sync_sysupgrade(_session.Handle, enableDowngrade ? 1 : 0);
-      if (err != 0)
-      {
-        _completionState = CompletionState.Faulted;
-        failure = AlpmFailure.Of(_session.Handle, "compute system upgrade");
-        return false;
-      }
-      failure = null;
-      return true;
+      _completionState = CompletionState.Faulted;
+      failure = AlpmFailure.Of(_session.Handle, "compute system upgrade");
+      return false;
     }
-    finally
-    {
-      _listMutationDepth--;
-      Lifetime.InvalidateFacet(LifetimeFacet.TransactionAddedPackages, "Transaction.SystemUpgrade()");
-    }
+
+    failure = null;
+    return true;
   }
 
   /// <summary>The failure-returning seam for <see cref="Commit" />.</summary>

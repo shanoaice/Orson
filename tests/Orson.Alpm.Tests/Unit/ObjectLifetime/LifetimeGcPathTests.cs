@@ -99,15 +99,14 @@ public sealed class LifetimeGcPathTests
   /// afterwards.
   /// </summary>
   [MethodImpl(MethodImplOptions.NoInlining)]
-  private static (AlpmStringList View, WeakReference<SafeAlpmHandle> Handle, string Workspace) CreateWithALiveView()
+  private static (AlpmList<PackageView> View, WeakReference<SafeAlpmHandle> Handle, string Workspace) CreateWithALiveView()
   {
 #pragma warning disable CA2000 // Intentionally abandoned to test whether a live view keeps SafeAlpmHandle rooted across GC.
     var environment = new IsolatedAlpmEnvironment();
 #pragma warning restore CA2000
 
-    // Stamped with the sync database's domain, whose root is the session.
-    var syncDb = environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
-    return (syncDb.Servers,
+    // Stamped with the local database's domain, whose root is the session.
+    return (environment.AlpmSession.GetLocalDatabase().LoadPackageCache(),
       new WeakReference<SafeAlpmHandle>(environment.AlpmSession.Handle),
       environment.WorkspaceRoot);
   }

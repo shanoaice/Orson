@@ -95,16 +95,16 @@ public sealed partial class Transaction : IDisposable
   private int _listMutationDepth;
 
   /// <summary>
-  /// Whether <c>Prepare</c> or <c>SystemUpgrade</c> is currently executing native code that may rewrite
-  /// <c>trans-&gt;add</c> or <c>trans-&gt;remove</c> between callback invocations.
+  /// Whether <c>Prepare</c> is currently executing native code that may rewrite <c>trans-&gt;remove</c> and free
+  /// elements between callback invocations.
   /// </summary>
   internal bool IsMutatingPackageLists => _listMutationDepth > 0;
 
   /// <summary>
   /// The transaction's lifetime token, a child of the handle's root token: it is retired both by this transaction's
   /// own successful release and - through the parent chain - by the handle's disposal. Views of packages handed to the
-  /// transaction (<see cref="AddPackage(LoadedPackage)" />) carry it directly, while <see cref="AddedPackages" /> and
-  /// <see cref="RemovedPackages" /> carry child facets that also retire whenever those native lists are rewritten.
+  /// transaction (<see cref="AddPackage(LoadedPackage)" />) carry it directly, while <see cref="RemovedPackages" />
+  /// carries a child facet that retires around <see cref="Prepare" />.
   /// </summary>
   internal readonly ChildLifetime Lifetime;
 
@@ -287,25 +287,31 @@ public sealed partial class Transaction : IDisposable
     }
   }
 
-  internal void InvalidatePackageLists(string reason)
+  internal void InvalidateRemovedPackagesList(string reason)
+    => Lifetime.InvalidateFacet(LifetimeFacet.TransactionRemovedPackages, reason);
+
+  private static unsafe PackageView CreateAddedPackageView(void* ptr, AlpmSession session)
   {
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionAddedPackages, reason);
-    Lifetime.InvalidateFacet(LifetimeFacet.TransactionRemovedPackages, reason);
+    var pkg = (_alpm_pkg_t*)ptr;
+    return new PackageView(pkg, session.ResolvePackageLifetime(pkg));
   }
 
-  /// <summary>The packages this transaction is going to install, as a borrowed view.</summary>
+  /// <summary>The packages this transaction is going to install.</summary>
   /// <remarks>
-  /// The list belongs to a facet of the transaction: adding packages, running a system upgrade, preparing, committing,
-  /// or releasing the transaction retires this view, after which reads throw <see cref="AlpmLifetimeException" />.
+  /// Returns a managed snapshot of the current target list. File-loaded packages remain valid until the transaction is
+  /// committed or disposed, and sync packages follow their owning sync database's cache lifetime.
   /// </remarks>
-  public unsafe AlpmList<PackageView> AddedPackages
+  public unsafe IReadOnlyList<PackageView> AddedPackages
   {
     get
     {
       ThrowIfListUnavailable();
-      return AlpmList<PackageView>.Borrow(NativeMethods.alpm_trans_get_add(_session.Handle),
-        &PackageView.Factory,
-        Lifetime.Facet(LifetimeFacet.TransactionAddedPackages, "the transaction added-packages list"));
+      var result = NativeListMarshal.MaterializeBorrowed(
+        NativeMethods.alpm_trans_get_add(_session.Handle),
+        &CreateAddedPackageView,
+        _session);
+      GC.KeepAlive(this);
+      return result;
     }
   }
 
@@ -326,19 +332,24 @@ public sealed partial class Transaction : IDisposable
     }
   }
 
-  /// <summary>The packages this transaction is going to remove, as a borrowed view.</summary>
+  /// <summary>The packages this transaction is going to remove.</summary>
   /// <remarks>
-  /// Like <see cref="AddedPackages" />, the view belongs to a facet of the transaction and is retired when packages are
-  /// removed, when the transaction prepares or commits, or when the transaction is released.
+  /// Returns a managed snapshot of the current removal list. The returned <see cref="PackageView" /> elements carry a
+  /// facet that retires when <see cref="Prepare" />, <see cref="Commit" />, or <see cref="Dispose()" /> runs, after
+  /// which reads throw <see cref="AlpmLifetimeException" />.
   /// </remarks>
-  public unsafe AlpmList<PackageView> RemovedPackages
+  public unsafe IReadOnlyList<PackageView> RemovedPackages
   {
     get
     {
       ThrowIfListUnavailable();
-      return AlpmList<PackageView>.Borrow(NativeMethods.alpm_trans_get_remove(_session.Handle),
+      var facet = Lifetime.Facet(LifetimeFacet.TransactionRemovedPackages, "the transaction removed-packages list");
+      var result = NativeListMarshal.MaterializeBorrowed(
+        NativeMethods.alpm_trans_get_remove(_session.Handle),
         &PackageView.Factory,
-        Lifetime.Facet(LifetimeFacet.TransactionRemovedPackages, "the transaction removed-packages list"));
+        (Lifetime)facet);
+      GC.KeepAlive(this);
+      return result;
     }
   }
 

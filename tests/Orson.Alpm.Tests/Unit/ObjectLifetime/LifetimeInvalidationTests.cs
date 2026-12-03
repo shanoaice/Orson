@@ -208,22 +208,17 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
-  public void SyncDatabaseUnregister_Succeeds_AndRetiresTheRetainedSyncDatabaseList()
+  public void SyncDatabaseUnregister_Succeeds_AndRetiresWrappersInRetainedSyncDatabaseSnapshot()
   {
     var core = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
     var retained = _environment.AlpmSession.GetSyncDatabases();
-    Assert.Single([.. retained]);
+    Assert.Single(retained);
 
-    // Unregister used to throw here, after alpm_db_unregister had already succeeded: the registry
-    // clean-up read the validated pointer after the domain was invalidated, so the root bump below
-    // it never ran and the retained list went on walking a freed node.
     core.Unregister();
 
     Assert.Throws<AlpmLifetimeException>(() => core.Name);
-
-    // The list view is stamped with the sync database list domain, so it dies with the node the unregister freed.
-    var thrown = Assert.Throws<AlpmLifetimeException>(retained.ToArray);
-    Assert.Equal("the sync database list", thrown.Target);
+    var thrown = Assert.Throws<AlpmLifetimeException>(() => retained[0].Name);
+    Assert.Equal("the sync database core", thrown.Target);
     Assert.Equal("Database.Unregister()", thrown.InvalidatedBy);
   }
 
@@ -246,7 +241,7 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
-  public void SyncDatabaseUnregister_FromOlderListWrapper_StillRetiresNewerSyncDatabaseList()
+  public void SyncDatabaseUnregister_FromOlderSnapshotWrapper_StillRetiresNewerSnapshotElement()
   {
     var core = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
     var extra = _environment.AlpmSession.RegisterSyncDatabase("extra", SigLevel.UseDefault);
@@ -257,13 +252,13 @@ public sealed class LifetimeInvalidationTests : IDisposable
     extra.Unregister();
 
     var secondList = _environment.AlpmSession.GetSyncDatabases();
-    Assert.Single([.. secondList]);
+    Assert.Single(secondList);
 
     coreFromFirstList.Unregister();
 
     Assert.Throws<AlpmLifetimeException>(() => core.Name);
-    var thrown = Assert.Throws<AlpmLifetimeException>(secondList.ToArray);
-    Assert.Equal("the sync database list", thrown.Target);
+    var thrown = Assert.Throws<AlpmLifetimeException>(() => secondList[0].Name);
+    Assert.Equal("the sync database core", thrown.Target);
     Assert.Equal("Database.Unregister()", thrown.InvalidatedBy);
   }
 
@@ -297,17 +292,17 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
-  public void UnregisterAllSyncDatabases_RetiresTheRetainedSyncDatabaseList()
+  public void UnregisterAllSyncDatabases_RetiresWrappersInRetainedSyncDatabaseSnapshot()
   {
     _ = _environment.AlpmSession.RegisterSyncDatabase("core", SigLevel.UseDefault);
     _ = _environment.AlpmSession.RegisterSyncDatabase("extra", SigLevel.UseDefault);
     var retained = _environment.AlpmSession.GetSyncDatabases();
-    Assert.Equal(2, retained.ToArray().Length);
+    Assert.Equal(2, retained.Count);
 
     _environment.AlpmSession.UnregisterAllSyncDatabases();
 
-    var thrown = Assert.Throws<AlpmLifetimeException>(retained.ToArray);
-    Assert.Equal("the sync database list", thrown.Target);
+    var thrown = Assert.Throws<AlpmLifetimeException>(() => retained[0].Name);
+    Assert.Equal("the sync database core", thrown.Target);
     Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", thrown.InvalidatedBy);
   }
 
@@ -334,9 +329,7 @@ public sealed class LifetimeInvalidationTests : IDisposable
     Assert.Equal("the sync database repo-unreg", pkgThrown.Target);
     Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", pkgThrown.InvalidatedBy);
 
-    var serversThrown = Assert.Throws<AlpmLifetimeException>(servers.ToArray);
-    Assert.Equal("the server list", serversThrown.Target);
-    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", serversThrown.InvalidatedBy);
+    Assert.Equal(["https://example.invalid/$repo"], servers);
   }
 
   [Fact]
@@ -429,31 +422,29 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
-  public void TransactionAddedPackages_IsRetiredByAddPackage_WhileReturnedViewSurvives()
+  public void TransactionAddedPackages_SnapshotAndViewsSurviveAddPackage()
   {
     var first = _environment.AlpmSession.LoadPackage(Archive("orson-tx-add-1"), full: true, SigLevel.UseDefault);
     var second = _environment.AlpmSession.LoadPackage(Archive("orson-tx-add-2"), full: true, SigLevel.UseDefault);
 
     using var tx = _environment.AlpmSession.BeginTransaction();
     var emptyAdded = tx.AddedPackages;
-    Assert.Empty(emptyAdded.ToArray());
+    Assert.Empty(emptyAdded);
 
     var firstView = tx.AddPackage(first);
-    var emptyThrown = Assert.Throws<AlpmLifetimeException>(emptyAdded.ToArray);
-    Assert.Equal("the transaction added-packages list", emptyThrown.Target);
-    Assert.Equal("Transaction.AddPackage()", emptyThrown.InvalidatedBy);
+    Assert.Empty(emptyAdded);
 
     var oneAdded = tx.AddedPackages;
-    Assert.Single(oneAdded.ToArray());
+    Assert.Single(oneAdded);
 
     _ = tx.AddPackage(second);
-    Assert.Throws<AlpmLifetimeException>(oneAdded.ToArray);
+    Assert.Equal("orson-tx-add-1", oneAdded[0].Name);
     Assert.Equal("orson-tx-add-1", firstView.Name);
-    Assert.Equal(2, tx.AddedPackages.ToArray().Length);
+    Assert.Equal(2, tx.AddedPackages.Count);
   }
 
   [Fact]
-  public void TransactionRemovedPackages_IsRetiredByRemovePackage()
+  public void TransactionRemovedPackages_SnapshotSurvivesRemovePackage()
   {
     Install("orson-tx-remove-target");
     var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-remove-target");
@@ -461,18 +452,17 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
     using var tx = _environment.AlpmSession.BeginTransaction();
     var beforeRemove = tx.RemovedPackages;
-    Assert.Empty(beforeRemove.ToArray());
+    Assert.Empty(beforeRemove);
 
     tx.RemovePackage(installed.Value);
 
-    var thrown = Assert.Throws<AlpmLifetimeException>(beforeRemove.ToArray);
-    Assert.Equal("the transaction removed-packages list", thrown.Target);
-    Assert.Equal("Transaction.RemovePackage()", thrown.InvalidatedBy);
-    Assert.Single(tx.RemovedPackages.ToArray());
+    Assert.Empty(beforeRemove);
+    Assert.Single(tx.RemovedPackages);
+    Assert.Equal("orson-tx-remove-target", tx.RemovedPackages[0].Name);
   }
 
   [Fact]
-  public void TransactionLists_AreRetiredByPrepare_OnSuccessAndFailure()
+  public void TransactionRemovedPackages_ViewsAreRetiredByPrepare_WhileAddedPackagesSurvive()
   {
     Install("orson-tx-prep-remove");
     var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-prep-remove");
@@ -486,39 +476,40 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
       var addedBefore = tx.AddedPackages;
       var removedBefore = tx.RemovedPackages;
-      Assert.Single(addedBefore.ToArray());
-      Assert.Single(removedBefore.ToArray());
+      Assert.Single(addedBefore);
+      Assert.Single(removedBefore);
 
       tx.Prepare();
 
-      var addedThrown = Assert.Throws<AlpmLifetimeException>(addedBefore.ToArray);
-      Assert.Equal("Transaction.Prepare()", addedThrown.InvalidatedBy);
-      var removedThrown = Assert.Throws<AlpmLifetimeException>(removedBefore.ToArray);
+      Assert.Equal("orson-tx-prep-add", addedBefore[0].Name);
+      Assert.Equal("orson-tx-prep-add", directView.Name);
+      var removedThrown = Assert.Throws<AlpmLifetimeException>(() => removedBefore[0].Name);
       Assert.Equal("Transaction.Prepare()", removedThrown.InvalidatedBy);
 
-      Assert.Equal("orson-tx-prep-add", directView.Name);
-      Assert.Single(tx.AddedPackages.ToArray());
-      Assert.Single(tx.RemovedPackages.ToArray());
+      Assert.Single(tx.AddedPackages);
+      Assert.Single(tx.RemovedPackages);
+      Assert.Equal("orson-tx-prep-remove", tx.RemovedPackages[0].Name);
     }
+
+    Install("orson-tx-prep-fail-remove");
+    Install("orson-tx-prep-fail-holder", depend: "orson-tx-prep-fail-remove");
 
     using (var failingTx = _environment.AlpmSession.BeginTransaction())
     {
-      var broken = _environment.AlpmSession.LoadPackage(
-        Archive("orson-tx-prep-fail", depend: "missing-prepare-dep"),
-        full: true,
-        SigLevel.UseDefault);
-      failingTx.AddPackage(broken);
+      var failInstalled = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-tx-prep-fail-remove");
+      Assert.NotNull(failInstalled);
+      failingTx.RemovePackage(failInstalled.Value);
 
-      var addedBeforeFailure = failingTx.AddedPackages;
+      var removedBeforeFailure = failingTx.RemovedPackages;
       Assert.False(failingTx.TryPrepare(out _));
 
-      var thrown = Assert.Throws<AlpmLifetimeException>(addedBeforeFailure.ToArray);
+      var thrown = Assert.Throws<AlpmLifetimeException>(() => removedBeforeFailure[0].Name);
       Assert.Equal("Transaction.Prepare()", thrown.InvalidatedBy);
     }
   }
 
   [Fact]
-  public void TransactionAddedPackages_IsRetiredBySystemUpgrade()
+  public void TransactionAddedPackages_SnapshotSurvivesSystemUpgrade()
   {
     Install("orson-tx-sysupg");
     var dbpath = _environment.AlpmSession.Options.DatabasePath;
@@ -530,21 +521,18 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
     tx.SystemUpgrade();
 
-    var thrown = Assert.Throws<AlpmLifetimeException>(beforeUpgrade.ToArray);
-    Assert.Equal("Transaction.SystemUpgrade()", thrown.InvalidatedBy);
-    var upgraded = Assert.Single(tx.AddedPackages.ToArray());
+    Assert.Empty(beforeUpgrade);
+    var upgraded = Assert.Single(tx.AddedPackages);
     Assert.Equal("orson-tx-sysupg", upgraded.Name);
   }
 
   [Fact]
-  public void TransactionLists_CapturedInCallback_AreRetiredWhenCallbackReturns()
+  public void TransactionAddedPackages_CapturedInPrepareCallback_StayValidWhilePostPrepareListReflectsFinalTargets()
   {
     Install("orson-cb-dep");
 
-    AlpmList<PackageView>? capturedInQuestion = null;
-    AlpmList<PackageView>? capturedInResolveStart = null;
-    var questionListWasStaleAtResolveDone = false;
-    var eventListWasStaleAtResolveDone = false;
+    IReadOnlyList<PackageView>? capturedInQuestion = null;
+    IReadOnlyList<PackageView>? capturedInResolveStart = null;
 
     using var tx = _environment.AlpmSession.BeginTransaction();
     tx.AddPackage(_environment.AlpmSession.LoadPackage(
@@ -559,7 +547,7 @@ public sealed class LifetimeInvalidationTests : IDisposable
     _environment.AlpmSession.Callbacks.OnRemoveUnresolvablePackages = (ref q) =>
     {
       capturedInQuestion = tx.AddedPackages;
-      Assert.Equal(2, capturedInQuestion.ToArray().Length);
+      Assert.Equal(2, capturedInQuestion.Count);
       q.Skip = true;
     };
     _environment.AlpmSession.Callbacks.EventHandler = ev =>
@@ -568,46 +556,18 @@ public sealed class LifetimeInvalidationTests : IDisposable
       {
         capturedInResolveStart = tx.AddedPackages;
       }
-      else if (ev is AlpmEvent.ResolveDepsDone)
-      {
-        if (capturedInQuestion is not null)
-        {
-          try
-          {
-            _ = capturedInQuestion.ToArray();
-          }
-          catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
-          {
-            questionListWasStaleAtResolveDone = true;
-          }
-        }
-
-        if (capturedInResolveStart is not null)
-        {
-          try
-          {
-            _ = capturedInResolveStart.ToArray();
-          }
-          catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
-          {
-            eventListWasStaleAtResolveDone = true;
-          }
-        }
-      }
     };
 
     try
     {
       tx.Prepare();
 
-      Assert.True(questionListWasStaleAtResolveDone);
-      Assert.True(eventListWasStaleAtResolveDone);
       Assert.NotNull(capturedInQuestion);
       Assert.NotNull(capturedInResolveStart);
-      Assert.Throws<AlpmLifetimeException>(capturedInQuestion.ToArray);
-      Assert.Throws<AlpmLifetimeException>(capturedInResolveStart.ToArray);
+      Assert.Equal(["orson-cb-good", "orson-cb-broken"], capturedInQuestion.Select(p => p.Name));
+      Assert.Equal(["orson-cb-good", "orson-cb-broken"], capturedInResolveStart.Select(p => p.Name));
 
-      var surviving = Assert.Single(tx.AddedPackages.ToArray());
+      var surviving = Assert.Single(tx.AddedPackages);
       Assert.Equal("orson-cb-good", surviving.Name);
     }
     finally
@@ -648,7 +608,7 @@ public sealed class LifetimeInvalidationTests : IDisposable
     tx.RemovePackage(localDb.GetPackage("orson-log-dep-1")!.Value);
     tx.RemovePackage(localDb.GetPackage("orson-log-dep-2")!.Value);
 
-    AlpmList<PackageView>? capturedInFirstLog = null;
+    IReadOnlyList<PackageView>? capturedInFirstLog = null;
     var warningCount = 0;
     var staleAtSecondWarning = false;
 
@@ -660,13 +620,14 @@ public sealed class LifetimeInvalidationTests : IDisposable
       if (warningCount == 1)
       {
         capturedInFirstLog = tx.RemovedPackages;
-        Assert.Single(capturedInFirstLog.ToArray());
+        Assert.Single(capturedInFirstLog);
+        Assert.False(string.IsNullOrEmpty(capturedInFirstLog[0].Name));
       }
       else if (warningCount == 2 && capturedInFirstLog is not null)
       {
         try
         {
-          _ = capturedInFirstLog.ToArray();
+          _ = capturedInFirstLog[0].Name;
         }
         catch (AlpmLifetimeException ex) when (ex.InvalidatedBy == "the callback returned")
         {
@@ -682,8 +643,8 @@ public sealed class LifetimeInvalidationTests : IDisposable
       Assert.Equal(2, warningCount);
       Assert.True(staleAtSecondWarning);
       Assert.NotNull(capturedInFirstLog);
-      Assert.Throws<AlpmLifetimeException>(capturedInFirstLog.ToArray);
-      Assert.Empty(tx.RemovedPackages.ToArray());
+      Assert.Throws<AlpmLifetimeException>(() => capturedInFirstLog[0].Name);
+      Assert.Empty(tx.RemovedPackages);
     }
     finally
     {
@@ -692,16 +653,22 @@ public sealed class LifetimeInvalidationTests : IDisposable
   }
 
   [Fact]
-  public void TransactionLists_StayAliveAcrossUnrelatedCallbacks_OutsidePrepareAndSystemUpgrade()
+  public void TransactionLists_StayAliveAcrossUnrelatedCallbacks_OutsidePrepare()
   {
+    Install("orson-unrelated-remove");
+    var installed = _environment.AlpmSession.GetLocalDatabase().GetPackage("orson-unrelated-remove")!.Value;
+
     using var tx = _environment.AlpmSession.BeginTransaction();
     tx.AddPackage(_environment.AlpmSession.LoadPackage(
       Archive("orson-unrelated-cb"),
       full: true,
       SigLevel.UseDefault));
+    tx.RemovePackage(installed);
 
     var added = tx.AddedPackages;
-    Assert.Single(added.ToArray());
+    var removed = tx.RemovedPackages;
+    Assert.Single(added);
+    Assert.Single(removed);
 
     var sawEvent = false;
     var sawLog = false;
@@ -721,8 +688,10 @@ public sealed class LifetimeInvalidationTests : IDisposable
 
       Assert.True(sawEvent);
       Assert.True(sawLog);
-      var surviving = Assert.Single(added.ToArray());
-      Assert.Equal("orson-unrelated-cb", surviving.Name);
+      var survivingAdded = Assert.Single(added);
+      var survivingRemoved = Assert.Single(removed);
+      Assert.Equal("orson-unrelated-cb", survivingAdded.Name);
+      Assert.Equal("orson-unrelated-remove", survivingRemoved.Name);
     }
     finally
     {

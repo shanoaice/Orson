@@ -188,8 +188,35 @@ public sealed partial class AlpmSession : IDisposable
   /// <summary>The lifetime domain for the local database.</summary>
   internal ChildLifetime LocalDatabaseLifetime => _localDatabaseLifetime ??= RootLifetime.CreateChild("the local database");
 
-  /// <summary>The registry owning the sync database list domain and per-database domains.</summary>
+  /// <summary>The registry owning the sync database domains.</summary>
   internal SyncDatabaseRegistry SyncDatabases { get; }
+
+  /// <summary>Resolves the owning child lifetime domain for an unmanaged package pointer.</summary>
+  internal unsafe ChildLifetime ResolvePackageLifetime(Bindings._alpm_pkg_t* package, string? fallbackTarget = null)
+  {
+    if (package == null)
+    {
+      return CurrentTransaction?.Lifetime
+             ?? RootLifetime.CreateChild(fallbackTarget ?? "a package");
+    }
+
+    var packageDatabase = Bindings.NativeMethods.alpm_pkg_get_db(package);
+    if (packageDatabase == null)
+    {
+      return CurrentTransaction?.Lifetime
+             ?? RootLifetime.CreateChild(fallbackTarget ?? "a file-loaded package");
+    }
+
+    var localDb = Bindings.NativeMethods.alpm_get_localdb(_handle);
+    GC.KeepAlive(this);
+    if (packageDatabase == localDb)
+    {
+      return LocalDatabaseLifetime;
+    }
+
+    var dbDomain = SyncDatabases.GetOrCreateDomain(packageDatabase);
+    return dbDomain.Facet(LifetimeFacet.PackageCache, dbDomain.Target);
+  }
 
   /// <summary>The safe handle that owns this instance's libalpm context.</summary>
   /// <remarks>
@@ -312,13 +339,18 @@ public sealed partial class AlpmSession : IDisposable
   }
 
   /// <summary>Gets the list of registered sync package databases.</summary>
-  /// <returns>A read-only <see cref="AlpmList{SyncDatabase}" /> of sync databases.</returns>
-  public unsafe AlpmList<SyncDatabase> GetSyncDatabases()
+  /// <returns>A read-only snapshot list of registered <see cref="SyncDatabase" /> wrappers.</returns>
+  public unsafe IReadOnlyList<SyncDatabase> GetSyncDatabases()
   {
     ThrowIfDisposed();
     var syncDatabases = NativeMethods.alpm_get_syncdbs(Handle);
-    return new SyncDatabaseList(syncDatabases, SyncDatabases);
+    var result = NativeListMarshal.MaterializeBorrowed(syncDatabases, &WrapSyncDatabase, SyncDatabases);
+    GC.KeepAlive(this);
+    return result;
   }
+
+  private static unsafe SyncDatabase WrapSyncDatabase(void* data, SyncDatabaseRegistry registry)
+    => registry.Wrap((Bindings._alpm_db_t*)data);
 
   /// <summary>Registers a new sync package database on this handle.</summary>
   /// <param name="treename">The name of the database repository (e.g. "core", "extra").</param>

@@ -159,28 +159,7 @@ public sealed partial class AlpmCallbacks
   /// Correct domain resolution ensures that borrowed PackageViews invalidate immediately if their parent database or transaction closes.
   /// </remarks>
   private unsafe ChildLifetime ResolvePackageLifetime(_alpm_pkg_t* package)
-  {
-    if (package == null)
-    {
-      return _session.CurrentTransaction?.Lifetime
-             ?? _rootLifetime.CreateChild("a package");
-    }
-
-    var packageDatabase = NativeMethods.alpm_pkg_get_db(package);
-    if (packageDatabase == null)
-    {
-      return _session.CurrentTransaction?.Lifetime
-             ?? _rootLifetime.CreateChild("a file-loaded package");
-    }
-
-    if (packageDatabase == NativeMethods.alpm_get_localdb(_handle))
-    {
-      return _session.LocalDatabaseLifetime;
-    }
-
-    var dbDomain = _session.SyncDatabases.GetOrCreateDomain(packageDatabase);
-    return dbDomain.Facet(LifetimeFacet.PackageCache, dbDomain.Target);
-  }
+    => _session.ResolvePackageLifetime(package);
 
   /// <summary>
   /// Traverses an unmanaged <c>alpm_list_t</c> of package pointers, resolving lifetimes and wrapping each into a

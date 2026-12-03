@@ -116,26 +116,22 @@ public sealed class DatabaseServerTests
   }
 
   /// <summary>
-  /// Removing a server frees the matching node, so a list read before the removal must report the release instead
-  /// of walking freed memory.
+  /// Server getters return snapshot lists, so removing a server leaves a previously read list unchanged while the
+  /// next read observes the updated server list.
   /// </summary>
   [Fact]
-  public void RemoveServer_RetiresTheServerListReadBeforeIt()
+  public void RemoveServer_DoesNotMutateServerSnapshotReadBeforeIt()
   {
     using var environment = new IsolatedAlpmEnvironment();
     var db = RegisterSync(environment.AlpmSession);
     db.SetServers([Url, OtherUrl]);
 
     var retained = db.Servers;
-    Assert.Equal([Url, OtherUrl], retained.ToArray());
+    Assert.Equal([Url, OtherUrl], retained);
 
     db.RemoveServer(Url);
 
-    var thrown = Assert.Throws<AlpmLifetimeException>(retained.ToArray);
-    Assert.Equal("the server list", thrown.Target);
-    Assert.Equal("Database.RemoveServer", thrown.InvalidatedBy);
-
-    // The database itself is untouched: the next read binds a view to the rebuilt list.
+    Assert.Equal([Url, OtherUrl], retained);
     Assert.Equal([OtherUrl], db.Servers);
   }
 

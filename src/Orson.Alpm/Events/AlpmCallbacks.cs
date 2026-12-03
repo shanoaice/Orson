@@ -233,8 +233,8 @@ public sealed partial class AlpmCallbacks
   }
 
   /// <summary>
-  /// Retires borrowed transaction list views when a callback exits during <c>Prepare</c> or <c>SystemUpgrade</c>,
-  /// so views taken mid-operation cannot outlive native list replacement.
+  /// Retires removed-package views when a callback exits during <c>Prepare</c>, so views taken mid-operation cannot
+  /// outlive native package release.
   /// </summary>
   private void InvalidateActiveTransactionLists()
   {
@@ -242,7 +242,7 @@ public sealed partial class AlpmCallbacks
         _session.CurrentTransaction is { IsMutatingPackageLists: true } tx &&
         tx.Lifetime.IsAlive)
     {
-      tx.InvalidatePackageLists("the callback returned");
+      tx.InvalidateRemovedPackagesList("the callback returned");
     }
   }
 

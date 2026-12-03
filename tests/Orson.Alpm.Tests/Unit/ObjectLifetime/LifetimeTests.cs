@@ -155,25 +155,18 @@ public sealed unsafe class LifetimeTests
   }
 
   [Fact]
-  public void SyncDatabaseRegistry_Unregister_RetiresDomainAndCurrentList_AndAllowsAddressReuse()
+  public void SyncDatabaseRegistry_Unregister_RetiresDomain_AndAllowsAddressReuse()
   {
     var owner = Root();
     var registry = new SyncDatabaseRegistry(owner);
     var handle = (Bindings._alpm_db_t*)0x1234;
 
     var firstDomain = registry.GetOrCreateDomain(handle, "core");
-    var firstListStamp = registry.ListLifetime.Capture();
-
-    // Simulate another unregister resetting the list domain and a fresh GetSyncDatabases() call.
-    registry.InvalidateList("Database.Unregister()");
-    var secondListStamp = registry.ListLifetime.Capture();
 
     registry.Unregister(handle, firstDomain);
 
     Assert.True(owner.IsAlive);
     Assert.False(firstDomain.IsAlive);
-    Assert.Throws<AlpmLifetimeException>(firstListStamp.ThrowIfStale);
-    Assert.Throws<AlpmLifetimeException>(secondListStamp.ThrowIfStale);
 
     var secondDomain = registry.GetOrCreateDomain(handle, "core");
     Assert.NotSame(firstDomain, secondDomain);
@@ -182,7 +175,7 @@ public sealed unsafe class LifetimeTests
   }
 
   [Fact]
-  public void SyncDatabaseRegistry_InvalidateAll_RetiresEveryRegisteredDomainAndList_WithoutBumpingRoot()
+  public void SyncDatabaseRegistry_InvalidateAll_RetiresEveryRegisteredDomain_WithoutBumpingRoot()
   {
     var owner = Root();
     var registry = new SyncDatabaseRegistry(owner);
@@ -190,14 +183,13 @@ public sealed unsafe class LifetimeTests
     var extra = (Bindings._alpm_db_t*)0x5678;
     var coreDomain = registry.GetOrCreateDomain(core, "core");
     var extraDomain = registry.GetOrCreateDomain(extra, "extra");
-    var listStamp = registry.ListLifetime.Capture();
     var localDomain = owner.CreateChild("the local database");
     var coreStamp = coreDomain.Capture();
     var localStamp = localDomain.Capture();
 
     registry.InvalidateAll("AlpmSession.UnregisterAllSyncDatabases()");
 
-    // Only the sync-database domains and list domain are retired; the root and unregistered
+    // Only the sync-database domains are retired; the root and unregistered
     // child domains (such as the local database or option views) stay alive.
     Assert.True(owner.IsAlive);
     Assert.Null(owner.InvalidatedBy);
@@ -209,10 +201,6 @@ public sealed unsafe class LifetimeTests
     var thrown = Assert.Throws<AlpmLifetimeException>(coreStamp.ThrowIfStale);
     Assert.Equal("the sync database core", thrown.Target);
     Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", thrown.InvalidatedBy);
-
-    var listThrown = Assert.Throws<AlpmLifetimeException>(listStamp.ThrowIfStale);
-    Assert.Equal("the sync database list", listThrown.Target);
-    Assert.Equal("AlpmSession.UnregisterAllSyncDatabases()", listThrown.InvalidatedBy);
 
     // The registry was cleared, so a recycled address starts over with a live domain.
     var fresh = registry.GetOrCreateDomain(core, "core");

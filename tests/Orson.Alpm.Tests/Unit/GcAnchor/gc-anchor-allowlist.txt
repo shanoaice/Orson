@@ -19,7 +19,9 @@
 
 AlpmSession.TryInitializeHandle | 2 | SafeAlpmHandle ownership | The raw handle returned by alpm_initialize is passed straight into new SafeAlpmHandle(ownsHandle: true); every managed call marshals through that SafeHandle, and SafeAlpmHandle.ReleaseHandle ends the native handle with alpm_release as a critical finalizer. Covers both the alpm_initialize call and the new SafeAlpmHandle construction.
 
-AlpmCallbacks.ResolvePackageLifetime | 1 | delegated to caller | alpm_pkg_get_db is called during a synchronous question callback where the native handle and transaction/database are live on the native call stack. Resolves the unmanaged package pointer to the corresponding ChildLifetime.
+AlpmSession.ResolvePackageLifetime | 1 | delegated to caller | alpm_pkg_get_db is called while the caller keeps the owning session, transaction, or callback frame live on the stack. Resolves the unmanaged package pointer to its corresponding ChildLifetime.
+
+Transaction.CreateAddedPackageView | 1 | delegated to caller | Receives a native package pointer borrowed from trans->add while Transaction.AddedPackages keeps the owning transaction and session live on the stack, and anchors the constructed PackageView to its resolved ChildLifetime.
 
 AlpmCallbacks.DispatchEvent | 1 | delegated to caller | The event thunk passes the native union pointer directly from a synchronous libalpm callback frame; EventInvocation consumes it before DispatchEvent returns and stores no pointer.
 
@@ -52,8 +54,6 @@ SyncDatabase | 6 | token-carrying construction | Accessors either call GC.KeepAl
 
 SyncDatabaseRegistry.GetOrCreateDomain | 1 | delegated to caller | alpm_db_get_name reads the tree name from a caller-provided _alpm_db_t* that is live under the session's sync-database list or active callback frame.
 
-SyncDatabaseList..ctor | 1 | delegated to caller | Borrows the native dbs_sync list pointer from AlpmSession.GetSyncDatabases and anchors it to SyncDatabaseRegistry.ListLifetime, which roots SafeAlpmHandle.
-
 MissingDependency | 1 | delegated to caller | Factory(void*) receives the entry as a parameter and copies the target and causing package names out eagerly. Nothing is retained beyond the strings.
 
 Dependency | 1 | delegated to caller | Factory(void*, Lifetime) receives the dependency as a parameter and copies it out eagerly. Nothing native is retained.
@@ -62,7 +62,7 @@ FileConflict | 1 | delegated to caller | Factory(void*) receives the file-confli
 
 FileList | 1 | KeepAlive proven | get_Item calls GC.KeepAlive(this) before returning the materialised PackageFile. The file array is owned by the package and FileList.Lifetime is that package's token; the field is declared non-nullable LifetimeStamp.
 
-Group | 5 | delegated Factory plus a parameter-owned call | Factory(void*, Lifetime) receives the group pointer as a parameter and copies the name and package list out. FindPackages anchors the dbs parameter - its Lifetime is read after the native call, which keeps dbs may-live across it - and only incidentally calls GC.KeepAlive(this) on a Group that owns no native memory.
+Group | 4 | delegated Factory plus a parameter-owned call | Factory(void*, Lifetime) receives the group pointer as a parameter and copies the name and package list out. FindPackages anchors the dbs parameter through TransientAlpmListAllocator and Database.ResolveLifetime - which reads each database's pointer and keeps dbs may-live across the native call - and calls GC.KeepAlive(this) on a Group that owns no native memory.
 
 LoadedPackage | 1 | owns the handle it is handed | The constructor takes the native pointer and its child lifetime token from Alpm.LoadPackage, which registers the pointer in the session registry for cleanup. The base constructor receives the pointer, and LoadedPackage.Dispose / Disown manage its lifecycle without a finalizer.
 

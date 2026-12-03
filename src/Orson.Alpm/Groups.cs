@@ -1,4 +1,5 @@
 using Orson.Alpm.Bindings;
+using Orson.Alpm.Interop;
 
 namespace Orson.Alpm;
 
@@ -45,31 +46,15 @@ public sealed class Group
   /// member stays tied to the database that owns it. Unregistering one database therefore retires its own members, but not
   /// the members of a sibling database.
   /// </remarks>
-  public unsafe IReadOnlyList<PackageView> FindPackages(AlpmList<Database> dbs)
+  public unsafe IReadOnlyList<PackageView> FindPackages(IReadOnlyCollection<Database> dbs)
   {
+    ArgumentNullException.ThrowIfNull(dbs);
     Span<byte> scratch = stackalloc byte[64];
     using var nameBuf = new Utf8Buffer(Name, scratch);
-    var result = NativeMethods.alpm_find_group_pkgs(dbs.ValidatedNative(), nameBuf.Ptr);
-    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, (IReadOnlyCollection<Database>)dbs);
-    GC.KeepAlive(this);
-    return list;
-  }
-
-  /// <summary>Finds group members across <paramref name="dbs" />.</summary>
-  /// <remarks>
-  /// libalpm allocates the returned list for the caller ("caller is responsible for <c>alpm_list_free</c>"), so it
-  /// is copied into a managed collection and freed here. The packages themselves stay owned by their databases, and each
-  /// member stays tied to the database that owns it. Unregistering one database therefore retires its own members, but not
-  /// the members of a sibling database.
-  /// </remarks>
-  public unsafe IReadOnlyList<PackageView> FindPackages(AlpmList<SyncDatabase> dbs)
-  {
-    Span<byte> scratch = stackalloc byte[64];
-    using var nameBuf = new Utf8Buffer(Name, scratch);
-    var result = NativeMethods.alpm_find_group_pkgs(dbs.ValidatedNative(), nameBuf.Ptr);
-    var list = dbs is SyncDatabaseList syncList
-      ? NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromRegistry, syncList.Registry)
-      : NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, (IReadOnlyCollection<Database>)dbs);
+    using var dbsBuilder = new TransientAlpmListAllocator();
+    var dbsList = dbsBuilder.ConstructNative(dbs);
+    var result = NativeMethods.alpm_find_group_pkgs(dbsList, nameBuf.Ptr);
+    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, dbs);
     GC.KeepAlive(this);
     return list;
   }
@@ -80,13 +65,6 @@ public sealed class Group
     return db != null
       ? db
       : throw new InvalidOperationException("Group member package has no owning database.");
-  }
-
-  private static unsafe PackageView GroupPackageFromRegistry(void* ptr, SyncDatabaseRegistry registry)
-  {
-    var pkg = (_alpm_pkg_t*)ptr;
-    var dbDomain = registry.GetOrCreateDomain(GetOwningDatabase(pkg));
-    return new PackageView(pkg, dbDomain.Facet(LifetimeFacet.PackageCache, dbDomain.Target));
   }
 
   private static unsafe PackageView GroupPackageFromDatabases(void* ptr, IReadOnlyCollection<Database> databases)

@@ -20,6 +20,45 @@ internal static class NativeListMarshal
   }
 
   /// <summary>
+  /// Materializes a borrowed native list of self-contained items into an array without freeing the native list.
+  /// </summary>
+  internal static unsafe T[] MaterializeBorrowed<T>(
+    _alpm_list_t* list,
+    delegate*<void*, T> factory)
+  {
+    if (list == null) return [];
+
+    var count = (int)NativeMethods.alpm_list_count(list);
+    var result = new T[count];
+    var i = 0;
+    for (var node = list; node != null; node = node->next)
+    {
+      result[i++] = factory(node->data);
+    }
+    return result;
+  }
+
+  /// <summary>
+  /// Materializes a borrowed native list of context-dependent items into an array without freeing the native list.
+  /// </summary>
+  internal static unsafe T[] MaterializeBorrowed<T, TState>(
+    _alpm_list_t* list,
+    delegate*<void*, TState, T> factory,
+    TState state)
+  {
+    if (list == null) return [];
+
+    var count = (int)NativeMethods.alpm_list_count(list);
+    var result = new T[count];
+    var i = 0;
+    for (var node = list; node != null; node = node->next)
+    {
+      result[i++] = factory(node->data, state);
+    }
+    return result;
+  }
+
+  /// <summary>
   /// Materializes a caller-owned native list of self-contained items into an array and frees the native list.
   /// </summary>
   internal static unsafe T[] MaterializeAndFree<T>(
@@ -31,14 +70,7 @@ internal static class NativeListMarshal
 
     try
     {
-      var count = (int)NativeMethods.alpm_list_count(list);
-      var result = new T[count];
-      var i = 0;
-      for (var node = list; node != null; node = node->next)
-      {
-        result[i++] = factory(node->data);
-      }
-      return result;
+      return MaterializeBorrowed(list, factory);
     }
     finally
     {
@@ -59,14 +91,7 @@ internal static class NativeListMarshal
 
     try
     {
-      var count = (int)NativeMethods.alpm_list_count(list);
-      var result = new T[count];
-      var i = 0;
-      for (var node = list; node != null; node = node->next)
-      {
-        result[i++] = factory(node->data, state);
-      }
-      return result;
+      return MaterializeBorrowed(list, factory, state);
     }
     finally
     {

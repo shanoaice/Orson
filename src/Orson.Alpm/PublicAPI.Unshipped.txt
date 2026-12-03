@@ -73,7 +73,6 @@ Orson.Alpm.DownloadRetry.DownloadRetry() -> void
 Orson.Alpm.DownloadRetry.DownloadRetry(bool WillResume) -> void
 Orson.Alpm.DownloadRetry.WillResume.get -> bool
 Orson.Alpm.DownloadRetry.WillResume.init -> void
-Orson.Alpm.Group.FindPackages(Orson.Alpm.AlpmList<Orson.Alpm.Database!>! dbs) -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.Group.Packages.get -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.ImportKeyQuestion
 Orson.Alpm.ImportKeyQuestion.Fingerprint.get -> string?
@@ -304,10 +303,10 @@ Orson.Alpm.SelectProviderQuestion.UseIndex.set -> void
 *REMOVED*Orson.Alpm.AlpmQuestion.SelectProvider.UseIndex.set -> void
 *REMOVED*Orson.Alpm.AlpmQuestion.SelectProvider.Version.get -> string!
 *REMOVED*Orson.Alpm.AlpmSession.AlpmSession(string! root, string! dbpath) -> void
-Orson.Alpm.Transaction.AddedPackages.get -> Orson.Alpm.AlpmList<Orson.Alpm.PackageView>!
+Orson.Alpm.Transaction.AddedPackages.get -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.Transaction.AddPackage(Orson.Alpm.LoadedPackage! pkg) -> Orson.Alpm.PackageView
 Orson.Alpm.Transaction.AddPackage(Orson.Alpm.PackageView pkg) -> void
-Orson.Alpm.Transaction.RemovedPackages.get -> Orson.Alpm.AlpmList<Orson.Alpm.PackageView>!
+Orson.Alpm.Transaction.RemovedPackages.get -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.Transaction.RemovePackage(Orson.Alpm.PackageView pkg) -> void
 override Orson.Alpm.PackageView.Equals(object? obj) -> bool
 override Orson.Alpm.PackageView.GetHashCode() -> int
@@ -389,18 +388,18 @@ static Orson.Alpm.PackageView.operator ==(Orson.Alpm.PackageView left, Orson.Alp
 *REMOVED*static Orson.Alpm.PackageVersion.operator ==(Orson.Alpm.PackageVersion? left, Orson.Alpm.PackageVersion? right) -> bool
 *REMOVED*static Orson.Alpm.PackageView.FindSatisfier(System.Collections.Generic.IEnumerable<Orson.Alpm.PackageView!>! packages, string! dependency) -> Orson.Alpm.PackageView?
 Orson.Alpm.AlpmSession.GetLocalDatabase() -> Orson.Alpm.LocalDatabase!
-Orson.Alpm.AlpmSession.GetSyncDatabases() -> Orson.Alpm.AlpmList<Orson.Alpm.SyncDatabase!>!
+Orson.Alpm.AlpmSession.GetSyncDatabases() -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.SyncDatabase!>!
 Orson.Alpm.AlpmSession.RegisterSyncDatabase(string! treename, Orson.Alpm.SigLevel level) -> Orson.Alpm.SyncDatabase!
 Orson.Alpm.AlpmSession.UpdateDatabases(System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.SyncDatabase!>! databases, bool force = false) -> bool
-Orson.Alpm.Group.FindPackages(Orson.Alpm.AlpmList<Orson.Alpm.SyncDatabase!>! dbs) -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
+Orson.Alpm.Group.FindPackages(System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.Database!>! dbs) -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.LocalDatabase
 Orson.Alpm.SyncDatabase
 Orson.Alpm.SyncDatabase.AddCacheServer(string! url) -> void
 Orson.Alpm.SyncDatabase.AddServer(string! url) -> void
-Orson.Alpm.SyncDatabase.CacheServers.get -> Orson.Alpm.AlpmStringList!
+Orson.Alpm.SyncDatabase.CacheServers.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Orson.Alpm.SyncDatabase.RemoveCacheServer(string! url) -> bool
 Orson.Alpm.SyncDatabase.RemoveServer(string! url) -> bool
-Orson.Alpm.SyncDatabase.Servers.get -> Orson.Alpm.AlpmStringList!
+Orson.Alpm.SyncDatabase.Servers.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Orson.Alpm.SyncDatabase.SetCacheServers(System.Collections.Generic.IReadOnlyCollection<string!>! servers) -> void
 Orson.Alpm.SyncDatabase.SetServers(System.Collections.Generic.IReadOnlyCollection<string!>! servers) -> void
 Orson.Alpm.SyncDatabase.SigLevel.get -> Orson.Alpm.SigLevel
