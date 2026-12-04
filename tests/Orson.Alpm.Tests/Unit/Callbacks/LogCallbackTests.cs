@@ -103,6 +103,43 @@ public sealed class LogCallbackTests
       $"libalpm reported a log level outside _alpm_loglevel_t: {(uint)entry.Level}"));
   }
 
+  [Fact]
+  public unsafe void ReentrancyGuard_LogContext_RoutesAndLeavesFetchHandlerUnchanged()
+  {
+    using var environment = new IsolatedAlpmEnvironment();
+    var callbacks = environment.AlpmSession.Callbacks;
+    var observed = new List<Exception>();
+    callbacks.HandlerException = observed.Add;
+    callbacks.LogHandler = (_, _) =>
+      callbacks.FetchHandler = (_, _, _) => FetchResult.Success;
+
+    var format = (byte*)Marshal.StringToCoTaskMemUTF8("%s");
+    var text = (byte*)Marshal.StringToCoTaskMemUTF8("log message");
+    var context = GCHandle.Alloc(callbacks);
+
+    try
+    {
+      Invoke(
+        &DispatchThunk,
+        (void*)GCHandle.ToIntPtr(context),
+        (int)_alpm_loglevel_t.ALPM_LOG_ERROR,
+        format,
+        text,
+        0,
+        0);
+    }
+    finally
+    {
+      context.Free();
+      Marshal.FreeCoTaskMem((nint)format);
+      Marshal.FreeCoTaskMem((nint)text);
+    }
+
+    var exception = Assert.Single(observed);
+    Assert.IsType<InvalidOperationException>(exception);
+    Assert.Null(callbacks.FetchHandler);
+  }
+
   /// <summary>
   /// A throwing log handler must not reach native code: the thunk is entered from libalpm with no managed frame
   /// above it, so an escaping exception would terminate the process instead of failing this test.
