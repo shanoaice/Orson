@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 
 namespace Orson.Alpm.Tests.Unit.Callbacks;
@@ -47,4 +48,74 @@ public sealed unsafe class Utf8StringCacheTests
 
     Assert.Same(string.Empty, cache.GetOrCreate((byte*)null));
   }
+
+  [Fact]
+  public void GetOrCreate_NonEmptyThenEmptyThenNonEmpty_ResetsTheCache()
+  {
+    var cache = new Utf8StringCache();
+
+    var first = cache.GetOrCreate("alpha"u8);
+    Assert.True(HasValue(cache));
+    Assert.Equal(5, CachedLength(cache));
+
+    var empty = cache.GetOrCreate(ReadOnlySpan<byte>.Empty);
+    Assert.Same(string.Empty, empty);
+    Assert.True(HasValue(cache));
+    Assert.Equal(0, CachedLength(cache));
+
+    var third = cache.GetOrCreate("alpha"u8);
+    Assert.Equal("alpha", third);
+    Assert.NotSame(first, third);
+    Assert.True(HasValue(cache));
+    Assert.Equal(5, CachedLength(cache));
+  }
+
+  [Fact]
+  public void GetOrCreate_RejectsSameLengthDifferentBytes()
+  {
+    var cache = new Utf8StringCache();
+
+    var first = cache.GetOrCreate("alpha"u8);
+    var second = cache.GetOrCreate("bravo"u8);
+
+    Assert.Equal("alpha", first);
+    Assert.Equal("bravo", second);
+    Assert.NotSame(first, second);
+    Assert.Same(second, cache.GetOrCreate("bravo"u8));
+  }
+
+  [Fact]
+  public void Release_ReturnsTheBufferAndLeavesTheCacheReusable()
+  {
+    var cache = new Utf8StringCache();
+    _ = cache.GetOrCreate("alpha"u8);
+
+    cache.Release();
+
+    Assert.Null(GetBuffer(cache));
+    Assert.False(HasValue(cache));
+
+    cache.Release();
+
+    Assert.Equal("bravo", cache.GetOrCreate("bravo"u8));
+    Assert.NotNull(GetBuffer(cache));
+    Assert.True(HasValue(cache));
+  }
+
+  private static readonly FieldInfo BufferField = GetField("_buffer");
+  private static readonly FieldInfo LengthField = GetField("_length");
+  private static readonly FieldInfo HasValueField = GetField("_hasValue");
+
+  private static FieldInfo GetField(string name)
+    => typeof(Utf8StringCache).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
+       ?? throw new InvalidOperationException($"Utf8StringCache.{name} was renamed; update this test seam.");
+
+  private static byte[]? GetBuffer(Utf8StringCache cache)
+    => (byte[]?)BufferField.GetValue(cache);
+
+  private static int CachedLength(Utf8StringCache cache)
+    => (int)LengthField.GetValue(cache)!;
+
+  private static bool HasValue(Utf8StringCache cache)
+    => (bool)HasValueField.GetValue(cache)!;
 }
