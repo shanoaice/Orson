@@ -508,6 +508,10 @@ public sealed partial class AlpmCallbacks
   /// cross the FFI boundary: they are caught by the wrapper's native callbacks and, when this is set, forwarded here so they
   /// can be logged. Exceptions thrown by this observer are swallowed as well, so it cannot terminate the process either.
   /// Leave it null to ignore handler failures.
+  /// <para>
+  /// Unlike the handler properties, this observer is not part of the re-entrancy guard. It registers no native callback,
+  /// and replacing it from inside a handler is allowed.
+  /// </para>
   /// </remarks>
   public Action<Exception>? HandlerException { get; set; }
 }
