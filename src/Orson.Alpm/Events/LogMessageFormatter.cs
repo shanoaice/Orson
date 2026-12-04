@@ -12,6 +12,8 @@ namespace Orson.Alpm;
 /// </remarks>
 internal static unsafe partial class LogMessageFormatter
 {
+  // Stack-versus-pooled storage is an implementation detail, not a contract.
+  // Allocation behavior is measured by CallbackHotPathBenchmarks, not asserted by unit tests.
   private const int StackBufferLength = 512;
 
   [LibraryImport("libc", EntryPoint = "vasprintf")]
@@ -53,13 +55,15 @@ internal static unsafe partial class LogMessageFormatter
     var rentedBuffer = ArrayPool<byte>.Shared.Rent(length + 1);
     try
     {
+      int secondLength;
       fixed (byte* buffer = rentedBuffer)
       {
-        var secondLength = FormatInto(buffer, rentedBuffer.Length, format, vaList, vaListSize);
-        if (secondLength < 0 || secondLength >= rentedBuffer.Length) return;
-
-        handler(level, new ReadOnlySpan<byte>(buffer, secondLength));
+        secondLength = FormatInto(buffer, rentedBuffer.Length, format, vaList, vaListSize);
       }
+
+      if (secondLength < 0 || secondLength >= rentedBuffer.Length) return;
+
+      handler(level, rentedBuffer.AsSpan(0, secondLength));
     }
     finally
     {

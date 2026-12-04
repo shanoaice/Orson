@@ -57,6 +57,40 @@ public sealed unsafe class LogMessageFormatterTests
     Assert.Equal([text], received);
   }
 
+  [Theory]
+  [InlineData(511)]
+  [InlineData(512)]
+  public void Format_FormatsMessagesAtTheStackBufferBoundary(int length)
+  {
+    var text = new string('x', length);
+
+    var received = Capture("%s", text, 0, 0);
+
+    Assert.Equal([text], received);
+  }
+
+  [Fact]
+  public void Format_ReturnsAnEmptyMessage_WhenTheVaListIsNull()
+  {
+    var received = new List<string?>();
+    var formatPointer = Utf8("%s");
+
+    try
+    {
+      LogMessageFormatter.Format(
+        formatPointer,
+        null,
+        (_, messageUtf8) => received.Add(Encoding.UTF8.GetString(messageUtf8)),
+        LogLevel.Error);
+    }
+    finally
+    {
+      Free(formatPointer);
+    }
+
+    Assert.Equal([""], received);
+  }
+
   /// <summary>
   /// Formats through <see cref="LogMessageFormatter" /> from a thunk that was entered the way libalpm enters it.
   /// <paramref name="fraction" /> is exercised so the floating-point part of the register save area is read back too, not
