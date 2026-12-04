@@ -1,6 +1,7 @@
+using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
-using Orson.Alpm.Bindings;
 using Orson.Alpm.Interop;
+using static Orson.Alpm.Tests.Unit.Interop.TransientAlpmAllocatorTestHelpers;
 
 namespace Orson.Alpm.Tests.Unit.Interop;
 
@@ -11,13 +12,6 @@ public sealed class TransientAlpmListAllocatorTests
     public unsafe void* BackingStruct => (void*)ptr;
   }
 
-  private static unsafe bool PointerInRange(void* start, int byteLength, void* target)
-  {
-    var s = (byte*)start;
-    var t = (byte*)target;
-    return t >= s && t < s + byteLength;
-  }
-
   private static TestNativeWrapper[] CreateTestWrapperList(int count, int startPayload = 1)
   {
     var values = new TestNativeWrapper[count];
@@ -25,32 +19,18 @@ public sealed class TransientAlpmListAllocatorTests
     return values;
   }
 
-  private static unsafe void AssertValidList(
-    _alpm_list_t* head,
-    ReadOnlySpan<TestNativeWrapper> expected,
-    void* builderAddr = null,
-    int builderSize = 0,
-    bool? expectStackNodes = null)
+  private static (IReadOnlyCollection<TestNativeWrapper> Empty, IReadOnlyCollection<TestNativeWrapper> Items)
+    BuildCollection(string shape, long[] payloads)
   {
-    Assert.NotNull(head);
-
-    _alpm_list_t* prev = null;
-    var node = head;
-
-    foreach (var item in expected)
+    var items = Array.ConvertAll(payloads, p => new TestNativeWrapper((nint)p));
+    return shape switch
     {
-      Assert.NotNull(node);
-      if (prev != null) Assert.True(node->prev == prev);
-      if (expectStackNodes.HasValue)
-        Assert.Equal(expectStackNodes.Value, PointerInRange(builderAddr, builderSize, node));
-
-      Assert.True(node->data == item.BackingStruct);
-      prev = node;
-      node = node->next;
-    }
-
-    Assert.Null(node);
-    Assert.True(head->prev == prev);
+      "array" => ([], items),
+      "list" => ([], [.. items]),
+      "readonly-collection" => (new ReadOnlyCollection<TestNativeWrapper>([]), new ReadOnlyCollection<TestNativeWrapper>(items)),
+      "queue" => (new Queue<TestNativeWrapper>(), new Queue<TestNativeWrapper>(items)),
+      _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null),
+    };
   }
 
   [Fact]
@@ -59,42 +39,32 @@ public sealed class TransientAlpmListAllocatorTests
     var exactFull = CreateTestWrapperList(32);
 
     using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var empty = builder.ConstructNative<TestNativeWrapper>([]);
     var full = builder.ConstructNative(exactFull);
 
     Assert.Null(empty);
-    AssertValidList(full, exactFull, builderAddr, builderSize, expectStackNodes: true);
+    AssertValidList(full, exactFull, builderPtr, expectStackNodes: true);
   }
 
-  [Fact]
-  public unsafe void TransientAlpmListBuilder_Singleton_SetsSelfBackLinkAndNullNext()
+  [Theory]
+  [InlineData("array", new long[] { 42 })]
+  [InlineData("array", new long[] { 11, 22, 33 })]
+  [InlineData("list", new long[] { 11, 22, 33 })]
+  [InlineData("readonly-collection", new long[] { 101, 102, 103 })]
+  [InlineData("queue", new long[] { 201, 202, 203, 204 })]
+  public unsafe void TransientAlpmListBuilder_CollectionInputs_PreserveCountOrderAndLinks(
+    string shape,
+    long[] payloads)
   {
-    TestNativeWrapper[] single = [new(42)];
+    var (empty, items) = BuildCollection(shape, payloads);
 
     using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
-    var list = builder.ConstructNative(single);
-
-    AssertValidList(list, single, builderAddr, builderSize, expectStackNodes: true);
-  }
-
-  [Fact]
-  public unsafe void TransientAlpmListBuilder_PreservesOrderAndTailBackLink()
-  {
-    TestNativeWrapper[] values = [new(11), new(22), new(33)];
-
-    using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
-
-    var list = builder.ConstructNative(values);
-
-    AssertValidList(list, values, builderAddr, builderSize, expectStackNodes: true);
+    Assert.Null(builder.ConstructNative(empty));
+    AssertValidList(builder.ConstructNative(items), items, builderPtr, expectStackNodes: true);
   }
 
   [Fact]
@@ -105,16 +75,15 @@ public sealed class TransientAlpmListAllocatorTests
     TestNativeWrapper[] thirdValues = [new(6)];
 
     using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var first = builder.ConstructNative(firstValues);
     var second = builder.ConstructNative(secondValues);
     var third = builder.ConstructNative(thirdValues);
 
-    AssertValidList(first, firstValues, builderAddr, builderSize, expectStackNodes: true);
-    AssertValidList(second, secondValues, builderAddr, builderSize, expectStackNodes: true);
-    AssertValidList(third, thirdValues, builderAddr, builderSize, expectStackNodes: true);
+    AssertValidList(first, firstValues, builderPtr, expectStackNodes: true);
+    AssertValidList(second, secondValues, builderPtr, expectStackNodes: true);
+    AssertValidList(third, thirdValues, builderPtr, expectStackNodes: true);
   }
 
   [Fact]
@@ -126,50 +95,45 @@ public sealed class TransientAlpmListAllocatorTests
     var list4 = CreateTestWrapperList(5, startPayload: 301);
 
     using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var nativeList1 = builder.ConstructNative(list1);
     var nativeList2 = builder.ConstructNative(list2);
     var nativeList3 = builder.ConstructNative(list3);
     var nativeList4 = builder.ConstructNative(list4);
 
-    AssertValidList(nativeList1, list1, builderAddr, builderSize, expectStackNodes: true);
-    AssertValidList(nativeList2, list2, builderAddr, builderSize, expectStackNodes: false);
-    AssertValidList(nativeList3, list3, builderAddr, builderSize, expectStackNodes: true);
-    AssertValidList(nativeList4, list4, builderAddr, builderSize, expectStackNodes: false);
+    AssertValidList(nativeList1, list1, builderPtr, expectStackNodes: true);
+    AssertValidList(nativeList2, list2, builderPtr, expectStackNodes: false);
+    AssertValidList(nativeList3, list3, builderPtr, expectStackNodes: true);
+    AssertValidList(nativeList4, list4, builderPtr, expectStackNodes: false);
   }
 
-  [Fact]
-  public unsafe void TransientAlpmListBuilder_ExactNodeBoundaries_SelectExpectedStorage()
+  [Theory]
+  [InlineData(20, 12, true, true)]
+  [InlineData(20, 13, false, false)]
+  public unsafe void TransientAlpmListBuilder_ExactNodeBoundaries_SelectExpectedStorage(
+    int seedCount,
+    int probeCount,
+    bool expectProbeOnStack,
+    bool checkZeroLeftOverflow)
   {
-    var seed = CreateTestWrapperList(20, startPayload: 1);
-    var exactRemaining = CreateTestWrapperList(12, startPayload: 101);
-    var zeroLeftOverflow = CreateTestWrapperList(1, startPayload: 201);
+    var seed = CreateTestWrapperList(seedCount, startPayload: 1);
+    var probe = CreateTestWrapperList(probeCount, startPayload: 101);
 
-    using var exactBuilder = new TransientAlpmListAllocator();
-    var exactAddr = Unsafe.AsPointer(in exactBuilder);
-    var exactSize = sizeof(TransientAlpmListAllocator);
+    using var builder = new TransientAlpmListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
 
-    var seedList = exactBuilder.ConstructNative(seed);
-    var exactList = exactBuilder.ConstructNative(exactRemaining);
-    var overZeroList = exactBuilder.ConstructNative(zeroLeftOverflow);
+    var seedList = builder.ConstructNative(seed);
+    var probeList = builder.ConstructNative(probe);
 
-    AssertValidList(seedList, seed, exactAddr, exactSize, expectStackNodes: true);
-    AssertValidList(exactList, exactRemaining, exactAddr, exactSize, expectStackNodes: true);
-    AssertValidList(overZeroList, zeroLeftOverflow, exactAddr, exactSize, expectStackNodes: false);
+    AssertValidList(seedList, seed, builderPtr, expectStackNodes: true);
+    AssertValidList(probeList, probe, builderPtr, expectStackNodes: expectProbeOnStack);
 
-    var oneOverRemaining = CreateTestWrapperList(13, startPayload: 301);
-
-    using var spillBuilder = new TransientAlpmListAllocator();
-    var spillAddr = Unsafe.AsPointer(in spillBuilder);
-    var spillSize = sizeof(TransientAlpmListAllocator);
-
-    var spillSeed = spillBuilder.ConstructNative(seed);
-    var spilled = spillBuilder.ConstructNative(oneOverRemaining);
-
-    AssertValidList(spillSeed, seed, spillAddr, spillSize, expectStackNodes: true);
-    AssertValidList(spilled, oneOverRemaining, spillAddr, spillSize, expectStackNodes: false);
+    if (checkZeroLeftOverflow)
+    {
+      var overflow = CreateTestWrapperList(1, startPayload: 201);
+      AssertValidList(builder.ConstructNative(overflow), overflow, builderPtr, expectStackNodes: false);
+    }
   }
 
   [Fact]
@@ -178,11 +142,47 @@ public sealed class TransientAlpmListAllocatorTests
     var values = CreateTestWrapperList(3_000);
 
     using var builder = new TransientAlpmListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var list = builder.ConstructNative(values);
 
-    AssertValidList(list, values, builderAddr, builderSize, expectStackNodes: false);
+    AssertValidList(list, values, builderPtr, expectStackNodes: false);
+  }
+
+  [Fact]
+  public unsafe void TransientAlpmListBuilder_MultipleHeapChunks_DisposeClearsChainAndIsIdempotent()
+  {
+    var seed = CreateTestWrapperList(1, startPayload: 1);
+    var chunk1 = CreateTestWrapperList(32, startPayload: 100);
+    var chunk2 = CreateTestWrapperList(32, startPayload: 200);
+
+    using var builder = new TransientAlpmListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
+
+    var nativeSeed = builder.ConstructNative(seed);
+    var nativeChunk1 = builder.ConstructNative(chunk1);
+    var nativeChunk2 = builder.ConstructNative(chunk2);
+
+    Assert.True(nativeChunk1 != nativeChunk2);
+
+    var heapHead = ReadPointerField(builderPtr, typeof(TransientAlpmListAllocator), "_heap");
+    Assert.NotEqual((nint)0, heapHead);
+    Assert.Equal(2, CountHeapChunks(heapHead));
+
+    AssertValidList(nativeSeed, seed, builderPtr, expectStackNodes: true);
+    AssertValidList(nativeChunk1, chunk1, builderPtr, expectStackNodes: false);
+    AssertValidList(nativeChunk2, chunk2, builderPtr, expectStackNodes: false);
+
+    builder.Dispose();
+
+    var headAfterFirstDispose = ReadPointerField(builderPtr, typeof(TransientAlpmListAllocator), "_heap");
+    Assert.Equal((nint)0, headAfterFirstDispose);
+    Assert.Equal(0, CountHeapChunks(headAfterFirstDispose));
+
+    builder.Dispose();
+
+    var headAfterSecondDispose = ReadPointerField(builderPtr, typeof(TransientAlpmListAllocator), "_heap");
+    Assert.Equal((nint)0, headAfterSecondDispose);
+    Assert.Equal(0, CountHeapChunks(headAfterSecondDispose));
   }
 }

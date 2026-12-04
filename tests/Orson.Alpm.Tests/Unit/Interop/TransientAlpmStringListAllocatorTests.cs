@@ -1,44 +1,55 @@
+using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Orson.Alpm.Bindings;
 using Orson.Alpm.Interop;
+using static Orson.Alpm.Tests.Unit.Interop.TransientAlpmAllocatorTestHelpers;
 
 namespace Orson.Alpm.Tests.Unit.Interop;
 
 public sealed class TransientAlpmStringListAllocatorTests
 {
-  private static unsafe bool PointerInRange(void* start, int byteLength, void* target)
-  {
-    var s = (byte*)start;
-    var t = (byte*)target;
-    return t >= s && t < s + byteLength;
-  }
+  private static readonly unsafe int NodeArenaSize = 4 * sizeof(_alpm_list_t);
+  private const int StringArenaSize = 512;
+
+  private static (IReadOnlyCollection<string> Empty, IReadOnlyCollection<string> Items)
+    BuildCollection(string shape, string[] values)
+    => shape switch
+    {
+      "array" => ([], values),
+      "list" => ([], [.. values]),
+      "readonly-collection" => (new ReadOnlyCollection<string>([]), new ReadOnlyCollection<string>(values)),
+      "queue" => (new Queue<string>(), new Queue<string>(values)),
+      _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null),
+    };
 
   private static unsafe void AssertValidStringList(
     _alpm_list_t* head,
-    ReadOnlySpan<string> expected,
-    void* builderAddr = null,
-    int builderSize = 0,
-    bool? expectStackNodes = null,
-    bool? expectStackStrings = null,
+    IReadOnlyCollection<string> expected,
+    void* builderPtr,
+    bool expectStackNodes,
+    bool expectStackStrings,
     bool checkContiguousStrings = false)
   {
     Assert.True(head != null);
+    Assert.True(builderPtr != null);
+
+    var nodeArenaStart = FieldAddress(builderPtr, typeof(TransientAlpmStringListAllocator), "_listBuffer");
+    var stringArenaStart = FieldAddress(builderPtr, typeof(TransientAlpmStringListAllocator), "_stringBuffer");
 
     _alpm_list_t* prev = null;
     byte* expectedNextData = null;
     var node = head;
+    var nodeCount = 0;
 
     foreach (var t in expected)
     {
       Assert.NotNull(node);
       if (prev != null) Assert.True(node->prev == prev);
-      if (expectStackNodes.HasValue)
-        Assert.Equal(expectStackNodes.Value, PointerInRange(builderAddr, builderSize, node));
+      Assert.Equal(expectStackNodes, PointerInRange(nodeArenaStart, NodeArenaSize, node));
 
       Assert.True(node->data != null);
-      if (expectStackStrings.HasValue)
-        Assert.Equal(expectStackStrings.Value, PointerInRange(builderAddr, builderSize, node->data));
+      Assert.Equal(expectStackStrings, PointerInRange(stringArenaStart, StringArenaSize, node->data));
 
       var utf8 = Encoding.UTF8.GetBytes(t);
       var data = (byte*)node->data;
@@ -53,9 +64,11 @@ public sealed class TransientAlpmStringListAllocatorTests
       expectedNextData = data + utf8.Length + 1;
       prev = node;
       node = node->next;
+      nodeCount++;
     }
 
     Assert.Null(node);
+    Assert.Equal(expected.Count, nodeCount);
     Assert.True(head->prev == prev);
   }
 
@@ -90,34 +103,64 @@ public sealed class TransientAlpmStringListAllocatorTests
     }
   }
 
+  public static TheoryData<string[], string[], string[]?, bool, bool, bool, bool> BoundaryCases => new()
+  {
+    // seed, probe, zero-left overflow, probe nodes/strings on stack, overflow nodes/strings on stack
+    { ["seed-α"], ["n1-β", "n2-γ", "n3-🧪"], ["over-δ"], true, true, false, true },
+    { ["seed-α"], ["a", "b", "c", "d"], null, false, true, false, false },
+    { ["α"], ["🧪", new string('ü', 251) + "a"], ["x"], true, true, true, false },
+    { ["α"], ["🧪", new string('ü', 252)], null, true, false, false, false },
+  };
+
+  [Fact]
+  public unsafe void TransientAlpmStringListBuilder_InlineArenasAreDisjoint()
+  {
+    using var builder = new TransientAlpmStringListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
+    var nodeArena = FieldAddress(builderPtr, typeof(TransientAlpmStringListAllocator), "_listBuffer");
+    var stringArena = FieldAddress(builderPtr, typeof(TransientAlpmStringListAllocator), "_stringBuffer");
+
+    AssertArenasAreDisjoint(nodeArena, NodeArenaSize, stringArena, StringArenaSize);
+  }
+
   [Fact]
   public unsafe void TransientAlpmStringListBuilder_EmptyInput_ReturnsNullAndConsumesNoCapacity()
   {
     string[] exactFull = [new string('ü', 250), "🧪", "α", "ab"]; // 4 nodes, 501 + 5 + 3 + 3 = 512 bytes
 
     using var builder = new TransientAlpmStringListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmStringListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var empty = builder.ConstructNative([]);
     var full = builder.ConstructNative(exactFull);
 
     Assert.Null(empty);
-    AssertValidStringList(full, exactFull, builderAddr, builderSize, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(full, exactFull, builderPtr, expectStackNodes: true, expectStackStrings: true);
   }
 
-  [Fact]
-  public unsafe void TransientAlpmStringListBuilder_Singleton_SetsSelfBackLinkAndNullNext()
+  [Theory]
+  [InlineData("array", new[] { "singleton-αβ🧪" })]
+  [InlineData("array", new[] { "foo", "αβγ", "🧪" })]
+  [InlineData("list", new[] { "ascii", "αβγ", "🧪🚀" })]
+  [InlineData("readonly-collection", new[] { "ro-1", "ro-α" })]
+  [InlineData("queue", new[] { "q-1", "q-🧪" })]
+  public unsafe void TransientAlpmStringListBuilder_CollectionInputs_PreserveCountOrderAndLinks(
+    string shape,
+    string[] values)
   {
-    string[] single = ["singleton-αβ🧪"];
+    var (empty, items) = BuildCollection(shape, values);
 
     using var builder = new TransientAlpmStringListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmStringListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
-    var list = builder.ConstructNative(single);
-
-    AssertValidStringList(list, single, builderAddr, builderSize, expectStackNodes: true, expectStackStrings: true);
+    Assert.Null(builder.ConstructNative(empty));
+    AssertValidStringList(
+      builder.ConstructNative(items),
+      items,
+      builderPtr,
+      expectStackNodes: true,
+      expectStackStrings: true,
+      checkContiguousStrings: true);
   }
 
   [Fact]
@@ -128,34 +171,15 @@ public sealed class TransientAlpmStringListAllocatorTests
     string[] strings3 = ["foo", "bar-é", "baz"];
 
     using var builder = new TransientAlpmStringListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var firstNative = builder.ConstructNative(strings1);
     var secondNative = builder.ConstructNative(strings2);
     var thirdNative = builder.ConstructNative(strings3);
 
-    AssertValidStringList(firstNative, strings1);
-    AssertValidStringList(secondNative, strings2);
-    AssertValidStringList(thirdNative, strings3);
-  }
-
-  [Fact]
-  public unsafe void TransientAlpmStringListBuilder_PlacesSmallListsOnStack()
-  {
-    string[] strings = ["foo", "αβγ", "🧪"];
-
-    using var builder = new TransientAlpmStringListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmStringListAllocator);
-
-    var list = builder.ConstructNative(strings);
-
-    AssertValidStringList(
-      list,
-      strings,
-      builderAddr,
-      builderSize,
-      expectStackNodes: true,
-      expectStackStrings: true);
+    AssertValidStringList(firstNative, strings1, builderPtr, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(secondNative, strings2, builderPtr, expectStackNodes: false, expectStackStrings: true);
+    AssertValidStringList(thirdNative, strings3, builderPtr, expectStackNodes: false, expectStackStrings: true);
   }
 
   [Theory]
@@ -171,16 +195,14 @@ public sealed class TransientAlpmStringListAllocatorTests
       strings[i] = CreateRandomUtf8String(rng, rng.Next(0, 12));
 
     using var builder = new TransientAlpmStringListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmStringListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var list = builder.ConstructNative(strings);
 
     AssertValidStringList(
       list,
       strings,
-      builderAddr,
-      builderSize,
+      builderPtr,
       expectStackNodes: true,
       expectStackStrings: true,
       checkContiguousStrings: true);
@@ -192,16 +214,12 @@ public sealed class TransientAlpmStringListAllocatorTests
     string[] mixed = ["", "ascii", "αβγ", "🧪🚀"];
 
     using var stackBuilder = new TransientAlpmStringListAllocator();
-    var stackAddr = Unsafe.AsPointer(in stackBuilder);
-    var stackSize = sizeof(TransientAlpmStringListAllocator);
-
     var packed = stackBuilder.ConstructNative(mixed);
 
     AssertValidStringList(
       packed,
       mixed,
-      stackAddr,
-      stackSize,
+      Unsafe.AsPointer(in stackBuilder),
       expectStackNodes: true,
       expectStackStrings: true,
       checkContiguousStrings: true);
@@ -209,16 +227,12 @@ public sealed class TransientAlpmStringListAllocatorTests
     string[] multibyteOverflow = [new string('日', 200)]; // 200 UTF-16 chars < 512, 601 UTF-8 bytes > 512
 
     using var spillBuilder = new TransientAlpmStringListAllocator();
-    var spillAddr = Unsafe.AsPointer(in spillBuilder);
-    var spillSize = sizeof(TransientAlpmStringListAllocator);
-
     var spilled = spillBuilder.ConstructNative(multibyteOverflow);
 
     AssertValidStringList(
       spilled,
       multibyteOverflow,
-      spillAddr,
-      spillSize,
+      Unsafe.AsPointer(in spillBuilder),
       expectStackNodes: true,
       expectStackStrings: false);
   }
@@ -233,8 +247,7 @@ public sealed class TransientAlpmStringListAllocatorTests
     string[] list5 = ["final-Ω"];
 
     using var builder = new TransientAlpmStringListAllocator();
-    var builderAddr = Unsafe.AsPointer(in builder);
-    var builderSize = sizeof(TransientAlpmStringListAllocator);
+    var builderPtr = Unsafe.AsPointer(in builder);
 
     var nativeList1 = builder.ConstructNative(list1);
     var nativeList2 = builder.ConstructNative(list2);
@@ -242,74 +255,88 @@ public sealed class TransientAlpmStringListAllocatorTests
     var nativeList4 = builder.ConstructNative(list4);
     var nativeList5 = builder.ConstructNative(list5);
 
-    AssertValidStringList(nativeList1, list1, builderAddr, builderSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(nativeList2, list2, builderAddr, builderSize, expectStackNodes: true, expectStackStrings: false);
-    AssertValidStringList(nativeList3, list3, builderAddr, builderSize, expectStackNodes: false, expectStackStrings: true);
-    AssertValidStringList(nativeList4, list4, builderAddr, builderSize, expectStackNodes: false, expectStackStrings: false);
-    AssertValidStringList(nativeList5, list5, builderAddr, builderSize, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(nativeList1, list1, builderPtr, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(nativeList2, list2, builderPtr, expectStackNodes: true, expectStackStrings: false);
+    AssertValidStringList(nativeList3, list3, builderPtr, expectStackNodes: false, expectStackStrings: true);
+    AssertValidStringList(nativeList4, list4, builderPtr, expectStackNodes: false, expectStackStrings: false);
+    AssertValidStringList(nativeList5, list5, builderPtr, expectStackNodes: true, expectStackStrings: true);
+  }
+
+  [Theory]
+  [MemberData(nameof(BoundaryCases))]
+  public unsafe void TransientAlpmStringListBuilder_ExactBoundaries_SelectExpectedStorage(
+    string[] seed,
+    string[] probe,
+    string[]? overflow,
+    bool expectProbeStackNodes,
+    bool expectProbeStackStrings,
+    bool expectOverflowStackNodes,
+    bool expectOverflowStackStrings)
+  {
+    using var builder = new TransientAlpmStringListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
+
+    var seedList = builder.ConstructNative(seed);
+    var probeList = builder.ConstructNative(probe);
+
+    AssertValidStringList(seedList, seed, builderPtr, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(probeList, probe, builderPtr, expectProbeStackNodes, expectProbeStackStrings);
+
+    if (overflow is not null)
+    {
+      var overflowList = builder.ConstructNative(overflow);
+      AssertValidStringList(
+        overflowList,
+        overflow,
+        builderPtr,
+        expectOverflowStackNodes,
+        expectOverflowStackStrings);
+    }
   }
 
   [Fact]
-  public unsafe void TransientAlpmStringListBuilder_ExactNodeBoundaries_SelectExpectedStorage()
+  public unsafe void TransientAlpmStringListBuilder_MultipleHeapChunks_DisposeClearsBothChainsAndIsIdempotent()
   {
-    string[] seed = ["seed-α"];
-    string[] exactRemaining = ["n1-β", "n2-γ", "n3-🧪"];
-    string[] zeroLeftOverflow = ["over-δ"];
+    string[] seed = ["α"]; // 1 node, 3 bytes -> 3 nodes and 509 bytes remaining
+    string[] chunk1 = ["c1-a", "c1-b", "c1-c", new string('日', 170)];
+    string[] chunk2 = ["c2-a", "c2-b", "c2-c", new string('ü', 255)];
 
-    using var exactBuilder = new TransientAlpmStringListAllocator();
-    var exactAddr = Unsafe.AsPointer(in exactBuilder);
-    var exactSize = sizeof(TransientAlpmStringListAllocator);
+    using var builder = new TransientAlpmStringListAllocator();
+    var builderPtr = Unsafe.AsPointer(in builder);
 
-    var seedList = exactBuilder.ConstructNative(seed);
-    var exactList = exactBuilder.ConstructNative(exactRemaining);
-    var overZeroList = exactBuilder.ConstructNative(zeroLeftOverflow);
+    var nativeSeed = builder.ConstructNative(seed);
+    var nativeChunk1 = builder.ConstructNative(chunk1);
+    var nativeChunk2 = builder.ConstructNative(chunk2);
 
-    AssertValidStringList(seedList, seed, exactAddr, exactSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(exactList, exactRemaining, exactAddr, exactSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(overZeroList, zeroLeftOverflow, exactAddr, exactSize, expectStackNodes: false, expectStackStrings: true);
+    Assert.True(nativeChunk1 != nativeChunk2);
 
-    string[] oneOverRemaining = ["a", "b", "c", "d"];
+    var listHead = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapLists");
+    var stringHead = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapStrings");
+    Assert.NotEqual((nint)0, listHead);
+    Assert.NotEqual((nint)0, stringHead);
+    Assert.Equal(2, CountHeapChunks(listHead));
+    Assert.Equal(2, CountHeapChunks(stringHead));
 
-    using var spillBuilder = new TransientAlpmStringListAllocator();
-    var spillAddr = Unsafe.AsPointer(in spillBuilder);
-    var spillSize = sizeof(TransientAlpmStringListAllocator);
+    AssertValidStringList(nativeSeed, seed, builderPtr, expectStackNodes: true, expectStackStrings: true);
+    AssertValidStringList(nativeChunk1, chunk1, builderPtr, expectStackNodes: false, expectStackStrings: false);
+    AssertValidStringList(nativeChunk2, chunk2, builderPtr, expectStackNodes: false, expectStackStrings: false);
 
-    var spillSeed = spillBuilder.ConstructNative(seed);
-    var spilled = spillBuilder.ConstructNative(oneOverRemaining);
+    builder.Dispose();
 
-    AssertValidStringList(spillSeed, seed, spillAddr, spillSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(spilled, oneOverRemaining, spillAddr, spillSize, expectStackNodes: false, expectStackStrings: true);
-  }
+    var listHeadAfterFirst = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapLists");
+    var stringHeadAfterFirst = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapStrings");
+    Assert.Equal((nint)0, listHeadAfterFirst);
+    Assert.Equal((nint)0, stringHeadAfterFirst);
+    Assert.Equal(0, CountHeapChunks(listHeadAfterFirst));
+    Assert.Equal(0, CountHeapChunks(stringHeadAfterFirst));
 
-  [Fact]
-  public unsafe void TransientAlpmStringListBuilder_ExactUtf8ByteBoundaries_SelectExpectedStorage()
-  {
-    string[] seed = ["α"]; // 3 bytes used, 509 remaining
-    string[] exactRemaining = ["🧪", new string('ü', 251) + "a"]; // 5 + 504 = 509 bytes
-    string[] zeroLeftOverflow = ["x"];
+    builder.Dispose();
 
-    using var exactBuilder = new TransientAlpmStringListAllocator();
-    var exactAddr = Unsafe.AsPointer(in exactBuilder);
-    var exactSize = sizeof(TransientAlpmStringListAllocator);
-
-    var seedList = exactBuilder.ConstructNative(seed);
-    var exactList = exactBuilder.ConstructNative(exactRemaining);
-    var overZeroList = exactBuilder.ConstructNative(zeroLeftOverflow);
-
-    AssertValidStringList(seedList, seed, exactAddr, exactSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(exactList, exactRemaining, exactAddr, exactSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(overZeroList, zeroLeftOverflow, exactAddr, exactSize, expectStackNodes: true, expectStackStrings: false);
-
-    string[] oneOverRemaining = ["🧪", new string('ü', 252)]; // 5 + 505 = 510 bytes (254 UTF-16 chars)
-
-    using var spillBuilder = new TransientAlpmStringListAllocator();
-    var spillAddr = Unsafe.AsPointer(in spillBuilder);
-    var spillSize = sizeof(TransientAlpmStringListAllocator);
-
-    var spillSeed = spillBuilder.ConstructNative(seed);
-    var spilled = spillBuilder.ConstructNative(oneOverRemaining);
-
-    AssertValidStringList(spillSeed, seed, spillAddr, spillSize, expectStackNodes: true, expectStackStrings: true);
-    AssertValidStringList(spilled, oneOverRemaining, spillAddr, spillSize, expectStackNodes: true, expectStackStrings: false);
+    var listHeadAfterSecond = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapLists");
+    var stringHeadAfterSecond = ReadPointerField(builderPtr, typeof(TransientAlpmStringListAllocator), "_heapStrings");
+    Assert.Equal((nint)0, listHeadAfterSecond);
+    Assert.Equal((nint)0, stringHeadAfterSecond);
+    Assert.Equal(0, CountHeapChunks(listHeadAfterSecond));
+    Assert.Equal(0, CountHeapChunks(stringHeadAfterSecond));
   }
 }
