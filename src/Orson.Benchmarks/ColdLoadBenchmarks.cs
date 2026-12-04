@@ -31,7 +31,12 @@ public class ColdLoadBenchmarks
   /// <summary>Package cache population (readdir + name/version from directory names) plus one enumeration pass.</summary>
   [Benchmark]
   [RunOncePerIteration]
-  public int Cold_PopulateAndEnumerateCache() => _localDb.LoadPackageCache().ToArray().Length;
+  public int Cold_PopulateAndEnumerateCache()
+  {
+    var count = 0;
+    foreach (var _ in _localDb.LoadPackageCache()) count++;
+    return count;
+  }
 
   /// <summary>Population + name and version reads. Still no file on disk is opened.</summary>
   [Benchmark]

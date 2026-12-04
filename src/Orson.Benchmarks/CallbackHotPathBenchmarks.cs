@@ -34,6 +34,7 @@ public unsafe class CallbackHotPathBenchmarks
   private byte* _filename;
   private byte* _format;
   private byte* _text;
+  private byte* _longText;
 
   [GlobalSetup]
   public void Setup()
@@ -59,11 +60,14 @@ public unsafe class CallbackHotPathBenchmarks
     _filename = NativeString.ToNative("orson-download.pkg.tar.zst");
     _format = NativeString.ToNative("warning %s #%d");
     _text = NativeString.ToNative("callback benchmark");
+    _longText = NativeString.ToNative(new string('x', 600));
 
-    // Prime the one-slot caches so measured calls exercise their steady-state path.
+    // Prime the one-slot progress package-name cache and ArrayPool bucket so measured calls exercise steady state.
+    // Download filenames are decoded per event (ADR 0020) and log formatting uses stack/pooled scratch without caching.
     _callbacks.DispatchProgress(_alpm_progress_t.ALPM_PROGRESS_ADD_START, _packageName, 50, 1, 1);
     _callbacks.DispatchDownload(_filename, _alpm_download_event_type_t.ALPM_DOWNLOAD_PROGRESS, _downloadProgress);
-    InvokeLogOnce();
+    InvokeLogOnce(_alpm_loglevel_t.ALPM_LOG_WARNING, _text);
+    InvokeLogOnce(_alpm_loglevel_t.ALPM_LOG_WARNING, _longText);
   }
 
   [GlobalCleanup]
@@ -76,6 +80,7 @@ public unsafe class CallbackHotPathBenchmarks
     NativeMemory.Free(_filename);
     NativeMemory.Free(_format);
     NativeMemory.Free(_text);
+    NativeMemory.Free(_longText);
     _session.Dispose();
   }
 
@@ -91,15 +96,21 @@ public unsafe class CallbackHotPathBenchmarks
     _callbacks.DispatchDownload(_filename, _alpm_download_event_type_t.ALPM_DOWNLOAD_PROGRESS, _downloadProgress);
 
   [Benchmark]
-  public void Log_AcceptedWarning() => InvokeLogOnce();
+  public void Log_AcceptedWarning() => InvokeLogOnce(_alpm_loglevel_t.ALPM_LOG_WARNING, _text);
 
-  private void InvokeLogOnce()
+  [Benchmark]
+  public void Log_FilteredDebug() => InvokeLogOnce(_alpm_loglevel_t.ALPM_LOG_DEBUG, _text);
+
+  [Benchmark]
+  public void Log_PooledLongMessage() => InvokeLogOnce(_alpm_loglevel_t.ALPM_LOG_WARNING, _longText);
+
+  private void InvokeLogOnce(_alpm_loglevel_t level, byte* text)
     => InvokeLog(
       &LogThunk,
       (void*)GCHandle.ToIntPtr(_callbackContext),
-      (int)_alpm_loglevel_t.ALPM_LOG_WARNING,
+      (int)level,
       _format,
-      _text,
+      text,
       1);
 
   [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

@@ -1,7 +1,7 @@
 # Orson.Benchmarks
 
-BenchmarkDotNet suite for `Orson.Alpm`: it measures the cost model behind lazy property access
-versus eager managed snapshots, the null-miss caching loop, and `AlpmList<T>` traversal.
+BenchmarkDotNet suite for `Orson.Alpm`: it measures the cost model behind UTF-8 spans, lazy views,
+eager managed snapshots, callback hot paths, and `AlpmList<T>` / `FileList` traversal.
 
 ## Requirements
 
@@ -36,13 +36,13 @@ Reports land in `BenchmarkDotNet.Artifacts/results/` (markdown, CSV, HTML).
 
 | Class | Question it answers |
 | :--- | :--- |
-| `WarmBulkBenchmarks` | What do lazy views vs eager snapshots cost purely in managed code during `pacman -Q`/`-Qs`/`-Ss`-style scans? |
+| `WarmBulkBenchmarks` | What do UTF-8 spans, lazy views, upgrade checks, and eager snapshots cost purely in managed code during `pacman -Q`/`-Qs`/`-Ss`/`-Qu`-style scans? |
 | `ColdLoadBenchmarks` | What does libalpm's lazy loading actually cost on first access (`INFRQ_BASE` -> `INFRQ_DESC` -> `INFRQ_FILES`)? |
-| `NullMissBenchmarks` | How expensive is re-entering the P/Invoke boundary for an absent property, and what does the bool-flag fix buy? |
-| `ListTraversalBenchmarks` | What does one dependency-list pass cost: streaming the enumerator, re-reading the property, or materializing with `ToArray`? |
-| `QuestionPayloadLifetimeCostBenchmarks` | What does fixing the question payload's lifetime granularity cost per package: resolving the owning-database token (nanoseconds, no garbage) or copying the package eagerly into a `PackageSnapshot` (microseconds to milliseconds, with the file list as the expensive part)? |
-| `CallbackHotPathBenchmarks` | Do stateless events, repeated Progress and Download callbacks, and accepted UTF-8 log messages reach zero steady-state managed allocation? |
-| `NativeListScratchBenchmarks` | What does building a transient P/Invoke pointer list cost: one `alpm_list_add` malloc per node, or stack-first transient list building? |
+| `ListTraversalBenchmarks` | What does streaming `AlpmList<Dependency>` or `FileList` cost compared to re-reading properties or calling `ToArray`? |
+| `CallbackHotPathBenchmarks` | Do stateless events, repeated Progress callbacks, filtered debug logs, and pooled long log messages keep hot callback paths free of steady-state GC churn? |
+| `NativeListScratchBenchmarks` | What does building a transient P/Invoke pointer list cost across `alpm_list_add`, arrays, `List<T>`, and `AlpmList<PackageView>`? |
+| `NativeStringScratchBenchmarks` | What does stack-first `Utf8Buffer` save on `alpm_pkg_vercmp` compared to heap-allocated native strings? |
+| `TrySeamBenchmarks` | What does the internal `Try*` seam save over exception unwinding on expected native failures? |
 
 ## Methodology
 
@@ -63,8 +63,7 @@ than milliseconds across machines.
 
 ## Notes
 
-- `PackageSnapshot.cs` exposes the eager snapshot prototypes behind `PackageBase.ToSnapshot()`;
-  the benchmarks here measure what they cost.
-- `ListTraversalBenchmarks` picks whichever local package has the most dependencies, so the
-  element count varies between machines. It also doubles as a regression check for the optimized
-  `AlpmList<T>.ToArray` single-pass traversal.
+- `PackageSnapshot.cs` exposes the eager snapshot returned by `PackageView.ToSnapshot()`;
+  the benchmarks here measure what it costs.
+- `ListTraversalBenchmarks` picks whichever local packages have the most dependencies and the most files,
+  so element counts vary between machines. It also doubles as a regression check for `AlpmList<T>.ToArray`.
