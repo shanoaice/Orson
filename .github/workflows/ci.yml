@@ -30,7 +30,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm
-          pacman -S --noconfirm --needed git dotnet-sdk clang rust cargo
+          pacman -S --noconfirm --needed git dotnet-sdk clang rust cargo heaptrack python
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Checkout repository
@@ -48,6 +48,16 @@ jobs:
 
       - name: Run tests (-c Release)
         run: dotnet test --solution Orson.slnx -c Release --no-build --verbosity normal
+
+      - name: Run heaptrack native leak probe
+        run: python3 scripts/run-heaptrack-probe.py --probe tests/Orson.NativeLeakProbe/bin/Release/net10.0/Orson.NativeLeakProbe --artifact-dir TestResults/heaptrack
+
+      - name: Upload heaptrack failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heaptrack-failure-artifacts
+          path: TestResults/heaptrack
   test-cachyos:
     name: Build & Test (CachyOS)
     runs-on: ubuntu-latest
