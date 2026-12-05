@@ -118,19 +118,51 @@ public sealed unsafe class FileList : IReadOnlyList<PackageFile>
   public struct Enumerator(FileList fileList) : IEnumerator<PackageFile>
   {
     private int _index = -1;
+    private PackageFile _current = default;
+    private bool _hasCurrent = false;
 
     /// <summary>Gets the <see cref="PackageFile" /> at the current position of the enumerator.</summary>
-    public PackageFile Current => _index < 0 || _index >= fileList.Count
-      ? throw new InvalidOperationException()
-      : fileList[_index];
+    public PackageFile Current => _hasCurrent ? _current : throw new InvalidOperationException();
 
     object IEnumerator.Current => Current;
 
     /// <summary>Advances the enumerator to the next <see cref="PackageFile" /> in the file list.</summary>
-    public bool MoveNext() => ++_index < fileList.Count;
+    public bool MoveNext()
+    {
+      if (fileList is null)
+      {
+        _hasCurrent = false;
+        _current = default;
+        return false;
+      }
+
+      fileList._lifetime.ThrowIfStale();
+      var count = fileList._backingStruct->count;
+      var next = _index + 1;
+
+      if ((nuint)next >= count)
+      {
+        _index = (int)count;
+        _hasCurrent = false;
+        _current = default;
+        GC.KeepAlive(fileList);
+        return false;
+      }
+
+      _index = next;
+      _current = new PackageFile(&fileList._backingStruct->files[next]);
+      _hasCurrent = true;
+      GC.KeepAlive(fileList);
+      return true;
+    }
 
     /// <summary>Sets the enumerator to its initial position, which is before the first element in the file list.</summary>
-    public void Reset() => _index = -1;
+    public void Reset()
+    {
+      _index = -1;
+      _hasCurrent = false;
+      _current = default;
+    }
 
     /// <summary>Releases all resources used by the <see cref="Enumerator" />.</summary>
     public void Dispose()

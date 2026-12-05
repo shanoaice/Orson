@@ -1,45 +1,81 @@
-using Orson.Alpm.Tests.Fixtures;
+using Orson.Alpm.Bindings;
+using Orson.Alpm.Interop;
 
 namespace Orson.Alpm.Tests.Unit.Interop;
 
-/// <summary>
-/// Pins the <see cref="AlpmList{T}.Enumerator" /> state machine: the current element is unavailable before the first
-/// step and after the end, <see cref="AlpmList{T}.Enumerator.Reset" /> rewinds, and disposal makes every operation throw.
-/// </summary>
-[Collection("AlpmSessionSerial")]
-public sealed class AlpmListEnumeratorTests : IDisposable
+public sealed unsafe class AlpmListEnumeratorTests
 {
-  private readonly IsolatedAlpmEnvironment _environment = new();
+  private static int ReadInt(void* data, Lifetime _) => (int)(nint)data;
 
-  public void Dispose() => _environment.Dispose();
+  private static AlpmList<int> CreateTwoElementList(_alpm_list_t* nodes)
+  {
+    nodes[0] = new _alpm_list_t { data = (void*)10, prev = &nodes[1], next = &nodes[1] };
+    nodes[1] = new _alpm_list_t { data = (void*)20, prev = &nodes[0], next = null };
+    return AlpmList<int>.Borrow(nodes, &ReadInt, RootLifetime.Create(new object(), "test"));
+  }
 
   [Fact]
-  public void Enumerator_ThrowsOutsideTheSequence_AndAfterDispose()
+  public void Current_BeforeFirstMoveNext_ThrowsInvalidOperationException()
   {
-    _environment.Install("alpm-list-enumerator");
-    var cache = _environment.AlpmSession.GetLocalDatabase().LoadPackageCache();
-    var enumerator = cache.GetEnumerator();
+    var nodes = stackalloc _alpm_list_t[2];
+    var list = CreateTwoElementList(nodes);
+    var enumerator = list.GetEnumerator();
 
     Assert.Throws<InvalidOperationException>(() => _ = enumerator.Current);
+  }
+
+  [Fact]
+  public void Current_AfterEndOfSequence_ThrowsInvalidOperationException()
+  {
+    var nodes = stackalloc _alpm_list_t[2];
+    var list = CreateTwoElementList(nodes);
+    var enumerator = list.GetEnumerator();
 
     Assert.True(enumerator.MoveNext());
-    Assert.Equal("alpm-list-enumerator", enumerator.Current.Name);
-
-    while (enumerator.MoveNext())
-    {
-    }
+    Assert.Equal(10, enumerator.Current);
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(20, enumerator.Current);
+    Assert.False(enumerator.MoveNext());
 
     Assert.Throws<InvalidOperationException>(() => _ = enumerator.Current);
+  }
+
+  [Fact]
+  public void Reset_RewindsEnumeratorToInitialPosition()
+  {
+    var nodes = stackalloc _alpm_list_t[2];
+    var list = CreateTwoElementList(nodes);
+    var enumerator = list.GetEnumerator();
+
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(10, enumerator.Current);
 
     enumerator.Reset();
     Assert.Throws<InvalidOperationException>(() => _ = enumerator.Current);
-    Assert.True(enumerator.MoveNext());
-    Assert.Equal("alpm-list-enumerator", enumerator.Current.Name);
 
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(10, enumerator.Current);
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(20, enumerator.Current);
+    Assert.False(enumerator.MoveNext());
+  }
+
+  [Fact]
+  public void Dispose_IsNoOp_DoesNotThrowOnSubsequentOperations()
+  {
+    var nodes = stackalloc _alpm_list_t[2];
+    var list = CreateTwoElementList(nodes);
+    var enumerator = list.GetEnumerator();
+
+    Assert.True(enumerator.MoveNext());
     enumerator.Dispose();
 
-    Assert.Throws<ObjectDisposedException>(() => _ = enumerator.Current);
-    Assert.Throws<ObjectDisposedException>(() => enumerator.MoveNext());
-    Assert.Throws<ObjectDisposedException>(() => enumerator.Reset());
+    Assert.Equal(10, enumerator.Current);
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(20, enumerator.Current);
+
+    enumerator.Reset();
+    Assert.True(enumerator.MoveNext());
+    Assert.Equal(10, enumerator.Current);
   }
 }

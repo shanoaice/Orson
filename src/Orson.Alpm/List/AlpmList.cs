@@ -50,7 +50,7 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
   }
 
   /// <summary>Materializes one native node payload; subclasses may override to supply state without changing <see cref="Factory" />.</summary>
-  private protected unsafe virtual T CreateElement(void* data) => Factory(data, Lifetime.Domain);
+  private protected virtual unsafe T CreateElement(void* data) => Factory(data, Lifetime.Domain);
 
   /// <summary>
   /// The only way to obtain the native list pointer. The guard runs here, so a call site cannot hand libalpm a list
@@ -83,7 +83,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     private _alpm_list_t* _current;
     private T? _currentItem;
     private bool _started;
-    private bool _disposed;
 
     internal Enumerator(AlpmList<T> list)
     {
@@ -91,7 +90,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
       _current = null;
       _currentItem = default;
       _started = false;
-      _disposed = false;
     }
 
     /// <summary>Advances to the next node.</summary>
@@ -112,7 +110,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     {
       get
       {
-        if (_disposed) throw new ObjectDisposedException(GetType().FullName);
         if (!_started || _current is null) throw new InvalidOperationException();
         return _currentItem!;
       }
@@ -121,8 +118,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     /// <summary>Advances the enumerator to the next element of the collection.</summary>
     public bool MoveNext()
     {
-      if (_disposed) throw new ObjectDisposedException(GetType().FullName);
-
       // The first step reads the head through the list's own accessor; every later step goes through
       // Advance(), which validates before it follows the stored node pointer.
       _current = _started ? Advance() : _list.ValidatedNative();
@@ -141,7 +136,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     /// <summary>Sets the enumerator to its initial position, which is before the first element in the collection.</summary>
     public void Reset()
     {
-      if (_disposed) throw new ObjectDisposedException(GetType().FullName);
       _current = null;
       _currentItem = default;
       _started = false;
@@ -150,8 +144,6 @@ public abstract class AlpmList<T> : IReadOnlyCollection<T>
     /// <summary>Releases all resources used by the <see cref="Enumerator" />.</summary>
     public void Dispose()
     {
-      _disposed = true;
-      _currentItem = default;
     }
 
     object IEnumerator.Current => Current!;
