@@ -19,8 +19,8 @@ items:
     uid: Orson.Alpm.SyncDatabase
   - name: DatabaseUsage
     uid: Orson.Alpm.DatabaseUsage
-  - name: Group
-    uid: Orson.Alpm.Group
+  - name: GroupView
+    uid: Orson.Alpm.GroupView
 
 - name: Packages & Files
   items:

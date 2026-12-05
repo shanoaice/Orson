@@ -1,75 +1,112 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Orson.Alpm.Bindings;
 using Orson.Alpm.Interop;
 
 namespace Orson.Alpm;
 
-/// <summary>A package group (<c>alpm_group_t</c>).</summary>
+/// <summary>A package group (<c>alpm_group_t</c>) borrowed from a database.</summary>
 /// <remarks>
-/// A managed snapshot: the name and the member list are copied on construction, so a group obtained from
-/// <see cref="Database.GetGroup" /> or <see cref="Database.LoadGroupCache" /> stays readable after libalpm's group cache
-/// moves on. Its members are <see cref="PackageView" /> views, because that is what a package always is: libalpm owns it
-/// and this library reads through its accessors. The members belong to the database that issued them, so reading one after
-/// that database was unregistered throws <see cref="AlpmLifetimeException" /> even though the group itself is a copy.
+/// A non-allocating value type directly borrowing unmanaged memory owned by libalpm.
+/// Accessing any property after the owning database is updated, unregistered, or disposed
+/// throws <see cref="AlpmLifetimeException" />.
 /// </remarks>
-public sealed class Group
+[StructLayout(LayoutKind.Sequential)]
+public readonly unsafe partial struct GroupView : IEquatable<GroupView>
 {
-  /// <summary>Initializes a new instance of the <see cref="Group" /> class.</summary>
-  /// <param name="backingStruct">The libalpm-owned group; dereferenced eagerly.</param>
-  /// <param name="lifetime">Token of the database owning the group and its member packages; forwarded to the members.</param>
-  internal unsafe Group(_alpm_group_t* backingStruct, ChildLifetime lifetime)
+  private readonly _alpm_group_t* _rawGroup;
+  private readonly LifetimeStamp _stamp;
+
+  internal GroupView(_alpm_group_t* backingStruct, ChildLifetime lifetime)
   {
     ArgumentNullException.ThrowIfNull(lifetime);
-    Name = NativeString.FromNative((nint)backingStruct->name)!;
-    Packages = NativeListMarshal.MaterializeBorrowed(backingStruct->packages, &PackageView.Factory, (Lifetime)lifetime);
+    _rawGroup = backingStruct;
+    _stamp = lifetime.Capture();
   }
 
-  internal static unsafe Group Factory(void* ptr, Lifetime lifetime)
+  internal static GroupView Factory(void* ptr, Lifetime lifetime)
   {
     if (lifetime is not ChildLifetime child)
     {
-      throw new InvalidOperationException("Group member packages cannot be anchored directly to a root lifetime domain; a child database domain is required.");
+      throw new InvalidOperationException("GroupView cannot be anchored directly to a root lifetime domain; a child database domain is required.");
     }
-    return new((_alpm_group_t*)ptr, child);
+
+    return new GroupView((_alpm_group_t*)ptr, child);
   }
 
-  // ReSharper disable once MemberCanBePrivate.Global
-  /// <summary>The name of the package group.</summary>
-  public string Name { get; }
-
-  /// <summary>Packages that belong to this group, copied out of the group when this snapshot was made.</summary>
-  public IReadOnlyList<PackageView> Packages { get; }
-
-  /// <summary>Finds group members across <paramref name="dbs" />.</summary>
-  /// <remarks>
-  /// libalpm allocates the returned list for the caller ("caller is responsible for <c>alpm_list_free</c>"), so it
-  /// is copied into a managed collection and freed here. The packages themselves stay owned by their databases, and each
-  /// member stays tied to the database that owns it. Unregistering one database therefore retires its own members, but not
-  /// the members of a sibling database.
-  /// </remarks>
-  public unsafe IReadOnlyList<PackageView> FindPackages(IReadOnlyCollection<Database> dbs)
+  internal _alpm_group_t* BackingStruct
   {
-    ArgumentNullException.ThrowIfNull(dbs);
-    Span<byte> scratch = stackalloc byte[64];
-    using var nameBuf = new Utf8Buffer(Name, scratch);
-    using var dbsBuilder = new TransientAlpmListAllocator();
-    var dbsList = dbsBuilder.ConstructNative(dbs);
-    var result = NativeMethods.alpm_find_group_pkgs(dbsList, nameBuf.Ptr);
-    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, dbs);
-    GC.KeepAlive(this);
-    return list;
+    get
+    {
+      ThrowIfStale();
+      return _rawGroup;
+    }
   }
 
-  private static unsafe _alpm_db_t* GetOwningDatabase(_alpm_pkg_t* pkg)
+  [MethodImpl(MethodImplOptions.AggressiveInlining)]
+  private void ThrowIfStale()
   {
-    var db = NativeMethods.alpm_pkg_get_db(pkg);
-    return db != null
-      ? db
-      : throw new InvalidOperationException("Group member package has no owning database.");
+    if (_rawGroup == null)
+    {
+      throw new InvalidOperationException("The GroupView is uninitialized.");
+    }
+
+    _stamp.ThrowIfStale();
   }
 
-  private static unsafe PackageView GroupPackageFromDatabases(void* ptr, IReadOnlyCollection<Database> databases)
+  /// <summary>Gets the raw UTF-8 bytes of the group name directly from native memory.</summary>
+  public ReadOnlySpan<byte> NameUtf8
   {
-    var pkg = (_alpm_pkg_t*)ptr;
-    return new PackageView(pkg, Database.ResolveLifetime(databases, GetOwningDatabase(pkg)));
+    get
+    {
+      ThrowIfStale();
+      var ptr = _rawGroup->name;
+      var span = ptr == null ? default : MemoryMarshal.CreateReadOnlySpanFromNullTerminated(ptr);
+      GC.KeepAlive(_stamp.Domain);
+      return span;
+    }
   }
+
+  /// <summary>Gets the name of the package group.</summary>
+  public string Name
+  {
+    get
+    {
+      var name = NativeString.FromNative((nint)BackingStruct->name) ?? string.Empty;
+      GC.KeepAlive(_stamp.Domain);
+      return name;
+    }
+  }
+
+  /// <summary>Gets a borrowed view of the packages belonging to this group.</summary>
+  public AlpmList<PackageView> Packages
+  {
+    get
+    {
+      var list = BackingStruct->packages;
+      var childLifetime = (ChildLifetime)_stamp.Domain;
+      var view = AlpmList<PackageView>.Borrow(list, &PackageView.Factory, childLifetime);
+      GC.KeepAlive(_stamp.Domain);
+      return view;
+    }
+  }
+
+  /// <inheritdoc />
+  public bool Equals(GroupView other) => _rawGroup == other._rawGroup;
+
+  /// <inheritdoc />
+  public override bool Equals(object? obj) => obj is GroupView other && Equals(other);
+
+  /// <inheritdoc />
+  public override int GetHashCode() => unchecked((int)(nint)_rawGroup);
+
+  /// <summary>Whether the two group views point to the same native group.</summary>
+  public static bool operator ==(GroupView left, GroupView right) => left.Equals(right);
+
+  /// <summary>Whether the two group views point to different native groups.</summary>
+  public static bool operator !=(GroupView left, GroupView right) => !left.Equals(right);
+
+  /// <inheritdoc />
+  public override string ToString()
+    => this == default ? string.Empty : Name;
 }

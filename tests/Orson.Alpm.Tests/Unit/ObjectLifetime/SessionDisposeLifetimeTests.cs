@@ -26,6 +26,7 @@ public sealed class SessionDisposeLifetimeTests
       Assert.Throws<ObjectDisposedException>(() => _ = session.CurrentTransaction);
       Assert.Throws<ObjectDisposedException>(() => session.GetLocalDatabase());
       Assert.Throws<ObjectDisposedException>(() => session.GetSyncDatabases());
+      Assert.Throws<ObjectDisposedException>(() => session.FindGroupPackages([], "any"));
       Assert.Throws<ObjectDisposedException>(() => session.UnregisterAllSyncDatabases());
     }
     finally

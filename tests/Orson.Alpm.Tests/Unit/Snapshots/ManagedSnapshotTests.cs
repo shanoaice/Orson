@@ -217,45 +217,6 @@ public sealed unsafe class ManagedSnapshotTests
   }
 
   /// <summary>
-  /// A group's member list is callback-independent library memory that can go away - the cache is rebuilt, the
-  /// database is unregistered - so the snapshot owns a copy of the list too.
-  /// </summary>
-  [Fact]
-  public void Group_CopiesItsNameAndMemberList()
-  {
-    var name = NativeString.ToNative("base-devel");
-    var native = new _alpm_group_t();
-    var members = NativeMethods.alpm_list_add(null, null);
-
-    try
-    {
-      native.name = name;
-      native.packages = members;
-
-      // Group's ctor dereferences the native struct and enumerates the member list under the
-      // staleness guard, so it needs a live child database token - unlike the pure snapshot types above.
-      var root = Lifetime.CreateRoot(new object(), "a test handle");
-      var lifetime = root.CreateChild("a test database");
-
-      var group = Group.Factory(&native, lifetime);
-
-      Scramble(name, "base-devel");
-      native.name = null;
-      NativeMethods.alpm_list_free(members);
-      members = null;
-      native.packages = null;
-
-      Assert.Equal("base-devel", group.Name);
-      Assert.Single(group.Packages);
-    }
-    finally
-    {
-      NativeMemory.Free((void*)(nint)name);
-      if (members != null) NativeMethods.alpm_list_free(members);
-    }
-  }
-
-  /// <summary>
   /// libalpm builds the event union on the calling thread's stack; a C probe against libalpm read zeros from it
   /// once the callback returned.
   /// </summary>

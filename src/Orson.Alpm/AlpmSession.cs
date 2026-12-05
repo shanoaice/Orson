@@ -526,6 +526,56 @@ public sealed partial class AlpmSession : IDisposable
     return new PackageView(pkgPtr, dbLifetime);
   }
 
+  /// <summary>Finds installation-candidate packages belonging to <paramref name="groupName" /> across <paramref name="databases" />.</summary>
+  /// <param name="databases">The databases to search, in the order they should be consulted.</param>
+  /// <param name="groupName">The name of the package group.</param>
+  /// <returns>A read-only list of borrowed <see cref="PackageView" /> instances anchored to their owning databases.</returns>
+  /// <remarks>
+  /// Wraps <c>alpm_find_group_pkgs</c>, which filters group members for transaction installation:
+  /// <list type="bullet">
+  /// <item><description>Deduplicates by package name, keeping only the first matching database entry.</description></item>
+  /// <item><description>When <see cref="CurrentTransaction" /> has <see cref="TransactionFlags.Needed" />, logs a warning and omits members already installed at the same version.</description></item>
+  /// <item><description>For members matching <see cref="AlpmOptions.IgnorePackages" /> or <see cref="AlpmOptions.IgnoreGroups" />, invokes <see cref="AlpmCallbacks.OnInstallIgnorePackage" /> (defaulting to skip unless the handler sets <c>Install = true</c>).</description></item>
+  /// </list>
+  /// <para>
+  /// For unfiltered read-only group inspection, call <see cref="Database.GetGroup" /> or <see cref="Database.LoadGroupCache" />.
+  /// </para>
+  /// <para>
+  /// Each returned view stays anchored to the database that owns it. Unregistering or updating one database
+  /// invalidates its own members without invalidating members from sibling databases.
+  /// </para>
+  /// </remarks>
+  public unsafe IReadOnlyList<PackageView> FindGroupPackages(IReadOnlyCollection<Database> databases, string groupName)
+  {
+    ThrowIfDisposed();
+    ArgumentNullException.ThrowIfNull(databases);
+    ArgumentNullException.ThrowIfNull(groupName);
+
+    Span<byte> scratch = stackalloc byte[64];
+    using var nameBuf = new Utf8Buffer(groupName, scratch);
+    using var dbsBuilder = new TransientAlpmListAllocator();
+    var dbsList = dbsBuilder.ConstructNative(databases);
+    var result = NativeMethods.alpm_find_group_pkgs(dbsList, nameBuf.Ptr);
+    var list = NativeListMarshal.MaterializeAndFree(result, &GroupPackageFromDatabases, databases);
+    GC.KeepAlive(this);
+    GC.KeepAlive(databases);
+    return list;
+  }
+
+  private static unsafe Bindings._alpm_db_t* GetOwningDatabase(Bindings._alpm_pkg_t* pkg)
+  {
+    var db = Bindings.NativeMethods.alpm_pkg_get_db(pkg);
+    return db != null
+      ? db
+      : throw new InvalidOperationException("Group member package has no owning database.");
+  }
+
+  private static unsafe PackageView GroupPackageFromDatabases(void* ptr, IReadOnlyCollection<Database> databases)
+  {
+    var pkg = (Bindings._alpm_pkg_t*)ptr;
+    return new PackageView(pkg, Database.ResolveLifetime(databases, GetOwningDatabase(pkg)));
+  }
+
   /// <summary>
   /// Retires the current local-database token and forgets it, so the next <see cref="GetLocalDatabase" /> issues a
   /// fresh one.

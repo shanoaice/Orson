@@ -408,11 +408,8 @@ public sealed class LifetimeInvalidationTests : IDisposable
     var dbA = _environment.AlpmSession.RegisterSyncDatabase("repo-a", SigLevel.UseDefault);
     var dbB = _environment.AlpmSession.RegisterSyncDatabase("repo-b", SigLevel.UseDefault);
 
-    var group = dbA.GetGroup("shared-group");
-    Assert.NotNull(group);
-
     var syncDbs = _environment.AlpmSession.GetSyncDatabases();
-    var packages = group.FindPackages(syncDbs);
+    var packages = _environment.AlpmSession.FindGroupPackages(syncDbs, "shared-group");
     Assert.Equal(2, packages.Count);
 
     var pkgA = packages.First(p => p.Name == "pkg-a");
@@ -424,6 +421,7 @@ public sealed class LifetimeInvalidationTests : IDisposable
     dbB.Unregister();
 
     Assert.Throws<AlpmLifetimeException>(() => pkgB.Name);
+    Assert.Equal("pkg-a", pkgA.Name);
   }
 
   [Fact]

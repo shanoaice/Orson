@@ -30,6 +30,7 @@ public sealed class PackageCacheFacetTests : IDisposable
     var packageCache = db.LoadPackageCache();
     var group = db.GetGroup("grp-update");
     Assert.NotNull(group);
+    var groupPackages = group.Value.Packages;
     var groupCache = db.LoadGroupCache();
     var servers = db.Servers;
     var cacheServers = db.CacheServers;
@@ -50,10 +51,12 @@ public sealed class PackageCacheFacetTests : IDisposable
     Assert.Throws<AlpmLifetimeException>(() => _ = packageCache.Count);
     Assert.Throws<AlpmLifetimeException>(() => packageCache.ToArray());
 
-    // A Group is a managed snapshot: its name and copied member list stay readable.
-    Assert.Equal("grp-update", group.Name);
-    Assert.Single(group.Packages);
-    Assert.Throws<AlpmLifetimeException>(() => group.Packages[0].Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.NameUtf8.Length);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.ToString());
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.Packages);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupPackages.Count);
+    Assert.Throws<AlpmLifetimeException>(() => groupPackages.ToArray());
     Assert.Throws<AlpmLifetimeException>(() => _ = groupCache.Count);
 
     // The database wrapper, server snapshots, and sync-database snapshot stay usable.
@@ -70,8 +73,8 @@ public sealed class PackageCacheFacetTests : IDisposable
     Assert.Equal("pkg-update", Assert.Single(freshCache).Name);
     var freshGroup = db.GetGroup("grp-update");
     Assert.NotNull(freshGroup);
-    Assert.Equal("grp-update", freshGroup.Name);
-    Assert.Equal("pkg-update", Assert.Single(db.LoadGroupCache()).Packages[0].Name);
+    Assert.Equal("grp-update", freshGroup.Value.Name);
+    Assert.Equal("pkg-update", Assert.Single(Assert.Single(db.LoadGroupCache()).Packages).Name);
     Assert.Equal("pkg-update", Assert.Single(db.Search(["pkg-update"])).Name);
     Assert.Equal(["https://example.invalid"], db.Servers);
     Assert.Equal(["https://cache.invalid"], db.CacheServers);
@@ -145,6 +148,8 @@ public sealed class PackageCacheFacetTests : IDisposable
     var groupB = dbB.GetGroup("grp-list-b");
     Assert.NotNull(groupA);
     Assert.NotNull(groupB);
+    var groupPackagesA = groupA.Value.Packages;
+    var groupPackagesB = groupB.Value.Packages;
     var groupCacheA = dbA.LoadGroupCache();
     var groupCacheB = dbB.LoadGroupCache();
     var serversA = dbA.Servers;
@@ -167,13 +172,19 @@ public sealed class PackageCacheFacetTests : IDisposable
     Assert.Throws<AlpmLifetimeException>(() => _ = groupCacheA.Count);
     Assert.Throws<AlpmLifetimeException>(() => _ = groupCacheB.Count);
 
-    // Materialized groups keep their name and member list; their member views retire.
-    Assert.Equal("grp-list-a", groupA.Name);
-    Assert.Equal("grp-list-b", groupB.Name);
-    Assert.Single(groupA.Packages);
-    Assert.Single(groupB.Packages);
-    Assert.Throws<AlpmLifetimeException>(() => groupA.Packages[0].Name);
-    Assert.Throws<AlpmLifetimeException>(() => groupB.Packages[0].Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupA.Value.Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupA.Value.NameUtf8.Length);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupA.Value.ToString());
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupA.Value.Packages);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupPackagesA.Count);
+    Assert.Throws<AlpmLifetimeException>(() => groupPackagesA.ToArray());
+
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupB.Value.Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupB.Value.NameUtf8.Length);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupB.Value.ToString());
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupB.Value.Packages);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupPackagesB.Count);
+    Assert.Throws<AlpmLifetimeException>(() => groupPackagesB.ToArray());
 
     // The wrappers, the pre-read server snapshots, and the sync-database snapshot survive.
     Assert.Equal("repo-list-a", dbA.Name);
@@ -186,23 +197,23 @@ public sealed class PackageCacheFacetTests : IDisposable
     Assert.Equal("pkg-list-c", packageC.Value.Name);
     Assert.Equal("pkg-list-c", Assert.Single(dbC.Search(["pkg-list-c"])).Name);
     Assert.Equal("pkg-list-c", Assert.Single(dbC.LoadPackageCache()).Name);
-    Assert.Equal("pkg-list-c", Assert.Single(dbC.GetGroup("grp-list-c")!.Packages).Name);
-    Assert.Equal("pkg-list-c", Assert.Single(dbC.LoadGroupCache()).Packages[0].Name);
+    Assert.Equal("pkg-list-c", Assert.Single(dbC.GetGroup("grp-list-c")!.Value.Packages).Name);
+    Assert.Equal("pkg-list-c", Assert.Single(Assert.Single(dbC.LoadGroupCache()).Packages).Name);
 
     // Every listed accessor was reissued against a fresh package-cache facet.
     Assert.Equal("pkg-list-a", dbA.GetPackage("pkg-list-a")!.Value.Name);
     Assert.Equal("pkg-list-a", Assert.Single(dbA.Search(["pkg-list-a"])).Name);
     Assert.Equal("pkg-list-a", Assert.Single(dbA.LoadPackageCache()).Name);
-    Assert.Equal("pkg-list-a", Assert.Single(dbA.GetGroup("grp-list-a")!.Packages).Name);
-    Assert.Equal("pkg-list-a", Assert.Single(dbA.LoadGroupCache()).Packages[0].Name);
+    Assert.Equal("pkg-list-a", Assert.Single(dbA.GetGroup("grp-list-a")!.Value.Packages).Name);
+    Assert.Equal("pkg-list-a", Assert.Single(Assert.Single(dbA.LoadGroupCache()).Packages).Name);
     Assert.Equal(["https://a.invalid"], dbA.Servers);
     Assert.Equal(["https://cache-a.invalid"], dbA.CacheServers);
 
     Assert.Equal("pkg-list-b", dbB.GetPackage("pkg-list-b")!.Value.Name);
     Assert.Equal("pkg-list-b", Assert.Single(dbB.Search(["pkg-list-b"])).Name);
     Assert.Equal("pkg-list-b", Assert.Single(dbB.LoadPackageCache()).Name);
-    Assert.Equal("pkg-list-b", Assert.Single(dbB.GetGroup("grp-list-b")!.Packages).Name);
-    Assert.Equal("pkg-list-b", Assert.Single(dbB.LoadGroupCache()).Packages[0].Name);
+    Assert.Equal("pkg-list-b", Assert.Single(dbB.GetGroup("grp-list-b")!.Value.Packages).Name);
+    Assert.Equal("pkg-list-b", Assert.Single(Assert.Single(dbB.LoadGroupCache()).Packages).Name);
   }
 
 
@@ -220,6 +231,7 @@ public sealed class PackageCacheFacetTests : IDisposable
     var packageCache = db.LoadPackageCache();
     var group = db.GetGroup("grp-unregister");
     Assert.NotNull(group);
+    var groupPackages = group.Value.Packages;
     var groupCache = db.LoadGroupCache();
     var servers = db.Servers;
     var cacheServers = db.CacheServers;
@@ -236,9 +248,12 @@ public sealed class PackageCacheFacetTests : IDisposable
     Assert.Throws<AlpmLifetimeException>(() => search[0].Name);
     Assert.Throws<AlpmLifetimeException>(() => _ = packageCache.Count);
     Assert.Throws<AlpmLifetimeException>(() => _ = groupCache.Count);
-    Assert.Equal("grp-unregister", group.Name);
-    Assert.Single(group.Packages);
-    Assert.Throws<AlpmLifetimeException>(() => group.Packages[0].Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.Name);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.NameUtf8.Length);
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.ToString());
+    Assert.Throws<AlpmLifetimeException>(() => _ = group.Value.Packages);
+    Assert.Throws<AlpmLifetimeException>(() => _ = groupPackages.Count);
+    Assert.Throws<AlpmLifetimeException>(() => groupPackages.ToArray());
 
     // These are copies taken before the unregister; the properties no longer work because the wrapper is dead.
     Assert.Equal(["https://example.invalid"], servers);

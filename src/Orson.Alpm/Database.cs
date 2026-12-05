@@ -188,14 +188,14 @@ public abstract unsafe partial class Database : INativeWrapper
 
   /// <summary>Finds a package group by name within this database.</summary>
   /// <param name="name">The name of the group to find.</param>
-  /// <returns>A <see cref="Group" /> matching the specified name, or <c>null</c> if not found.</returns>
-  public Group? GetGroup(string name)
+  /// <returns>A <see cref="GroupView" /> matching the specified name, or <c>null</c> if not found.</returns>
+  public GroupView? GetGroup(string name)
   {
     Span<byte> scratch = stackalloc byte[64];
     using var nameBuf = new Utf8Buffer(name, scratch);
     var group = NativeMethods.alpm_db_get_group(ValidatedPtr, nameBuf.Ptr);
     if ((nint)group == IntPtr.Zero) return null;
-    return new Group(group, CacheLifetime);
+    return new GroupView(group, CacheLifetime);
   }
 
   /// <summary>Loads this database's package group cache, or returns the populated in-memory cache.</summary>
@@ -204,9 +204,9 @@ public abstract unsafe partial class Database : INativeWrapper
   /// Subsequent calls return the in-memory cached group list directly. The returned collection is a borrowed view tied to
   /// the lifetime of this database.
   /// </remarks>
-  /// <returns>A read-only <see cref="AlpmList{Group}" /> of package groups in this database.</returns>
+  /// <returns>A read-only <see cref="AlpmList{GroupView}" /> of package groups in this database.</returns>
   /// <exception cref="AlpmException">Failed to read or parse group metadata from disk.</exception>
-  public AlpmList<Group> LoadGroupCache()
+  public AlpmList<GroupView> LoadGroupCache()
   {
     if (!TryLoadGroupCache(out var cache, out var failure)) throw failure.ToException();
     return cache;

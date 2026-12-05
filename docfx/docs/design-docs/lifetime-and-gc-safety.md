@@ -23,7 +23,7 @@ Only a few managed types own native memory. Everything else borrows from one of 
 | `LocalDatabase`, `SyncDatabase`                   | owner | an `alpm_db_t*` owned by a session or by `SyncDatabaseRegistry` | `libalpm`, on unregister or handle release                                  |
 | `Transaction`                                     | owner | the active `alpm_trans_t` on the handle                        | `Dispose` (`alpm_trans_release`)                                            |
 | `LoadedPackage`                                   | owner | an `alpm_pkg_t*` loaded from a file                            | `Dispose`, the hand-over to a transaction, or the sweep in `AlpmSession.Dispose()` |
-| `PackageView`, `FileList`, `AlpmList<T>`          | view  | a native pointer plus a `LifetimeStamp`                        | never; they only borrow                                                     |
+| `PackageView`, `GroupView`, `FileList`, `AlpmList<T>` | view  | a native pointer plus a `LifetimeStamp`                        | never; they only borrow                                                     |
 
 A view never owns memory. A view must therefore know when its borrow has become invalid, and that is
 what a stamp records.

@@ -46,7 +46,7 @@ BackupEntry | 1 | delegated to caller | Factory(void*, Lifetime) receives the en
 
 Conflict | 4 | delegated to caller | Factory(void*) receives the conflict entry as a parameter and snapshots its names eagerly. The payload belongs to the caller's failure list and nothing is retained.
 
-Database | 3 | token-carrying construction and delegated queries | Common database query methods and accessors either call GC.KeepAlive(this) or leave this live across the call, and Database.Lifetime is a non-nullable child of the handle's root token, so a live Database always roots the handle that owns backingStruct. The values it builds are handed that token, which is why the constructed-view sites read as Token ownership rather than Strong.
+Database | 2 | token-carrying construction and delegated queries | Common database query methods and accessors either call GC.KeepAlive(this) or leave this live across the call, and Database.Lifetime is a non-nullable child of the handle's root token, so a live Database always roots the handle that owns backingStruct. The values it builds are handed that token, which is why the constructed-view sites read as Token ownership rather than Strong.
 
 LocalDatabase | 1 | delegated to caller | Constructor delegates the native pointer and lifetime token to the Database base constructor; the local database pointer is owned by the session and managed via LocalDatabaseLifetime.
 
@@ -64,7 +64,9 @@ FileConflict | 1 | delegated to caller | Factory(void*) receives the file-confli
 
 FileList | 2 | KeepAlive proven | get_Item and ToArray call GC.KeepAlive(this) before returning the materialised PackageFile or array. The file array is owned by the package and FileList.Lifetime is that package's token; the field is declared non-nullable LifetimeStamp.
 
-Group | 4 | delegated Factory plus a parameter-owned call | Factory(void*, Lifetime) receives the group pointer as a parameter and copies the name and package list out. FindPackages anchors the dbs parameter through TransientAlpmListAllocator and Database.ResolveLifetime - which reads each database's pointer and keeps dbs may-live across the native call - and calls GC.KeepAlive(this) on a Group that owns no native memory.
+GroupView.Factory | 1 | delegated to caller | Factory(void*, Lifetime) receives the group pointer from AlpmList<GroupView> enumeration while the caller keeps the owning database lifetime live.
+AlpmSession.GetOwningDatabase | 1 | delegated to caller | alpm_pkg_get_db is called on a package pointer while FindGroupPackages keeps the session and databases live.
+AlpmSession.GroupPackageFromDatabases | 1 | delegated to caller | Constructs PackageView from a native package pointer and Database.ResolveLifetime while FindGroupPackages keeps the session and databases live.
 
 LoadedPackage | 1 | owns the handle it is handed | The internal constructor takes the native pointer and a non-nullable ChildLifetime from AlpmSession.LoadPackage, which registers the pointer in the session registry for cleanup. LoadedPackage.View and LoadedPackage.ToSnapshot check ownership, and LoadedPackage.Dispose / Disown manage the pointer without a finalizer.
 

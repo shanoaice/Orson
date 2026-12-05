@@ -73,7 +73,6 @@ Orson.Alpm.DownloadRetry.DownloadRetry() -> void
 Orson.Alpm.DownloadRetry.DownloadRetry(bool WillResume) -> void
 Orson.Alpm.DownloadRetry.WillResume.get -> bool
 Orson.Alpm.DownloadRetry.WillResume.init -> void
-Orson.Alpm.Group.Packages.get -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
 Orson.Alpm.ImportKeyQuestion
 Orson.Alpm.ImportKeyQuestion.Fingerprint.get -> string?
 Orson.Alpm.ImportKeyQuestion.Import.get -> bool
@@ -392,7 +391,24 @@ Orson.Alpm.AlpmSession.GetLocalDatabase() -> Orson.Alpm.LocalDatabase!
 Orson.Alpm.AlpmSession.GetSyncDatabases() -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.SyncDatabase!>!
 Orson.Alpm.AlpmSession.RegisterSyncDatabase(string! treename, Orson.Alpm.SigLevel level) -> Orson.Alpm.SyncDatabase!
 Orson.Alpm.AlpmSession.UpdateDatabases(System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.SyncDatabase!>! databases, bool force = false) -> bool
-Orson.Alpm.Group.FindPackages(System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.Database!>! dbs) -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
+Orson.Alpm.AlpmSession.FindGroupPackages(System.Collections.Generic.IReadOnlyCollection<Orson.Alpm.Database!>! databases, string! groupName) -> System.Collections.Generic.IReadOnlyList<Orson.Alpm.PackageView>!
+Orson.Alpm.Database.GetGroup(string! name) -> Orson.Alpm.GroupView?
+Orson.Alpm.Database.LoadGroupCache() -> Orson.Alpm.AlpmList<Orson.Alpm.GroupView>!
+Orson.Alpm.GroupView
+Orson.Alpm.GroupView.Equals(Orson.Alpm.GroupView other) -> bool
+Orson.Alpm.GroupView.GroupView() -> void
+Orson.Alpm.GroupView.Name.get -> string!
+Orson.Alpm.GroupView.NameUtf8.get -> System.ReadOnlySpan<byte>
+Orson.Alpm.GroupView.Packages.get -> Orson.Alpm.AlpmList<Orson.Alpm.PackageView>!
+override Orson.Alpm.GroupView.Equals(object? obj) -> bool
+override Orson.Alpm.GroupView.GetHashCode() -> int
+override Orson.Alpm.GroupView.ToString() -> string!
+static Orson.Alpm.GroupView.operator !=(Orson.Alpm.GroupView left, Orson.Alpm.GroupView right) -> bool
+static Orson.Alpm.GroupView.operator ==(Orson.Alpm.GroupView left, Orson.Alpm.GroupView right) -> bool
+*REMOVED*Orson.Alpm.Database.GetGroup(string! name) -> Orson.Alpm.Group?
+*REMOVED*Orson.Alpm.Database.LoadGroupCache() -> Orson.Alpm.AlpmList<Orson.Alpm.Group!>!
+*REMOVED*Orson.Alpm.Group
+*REMOVED*Orson.Alpm.Group.Name.get -> string!
 Orson.Alpm.LocalDatabase
 Orson.Alpm.SyncDatabase
 Orson.Alpm.SyncDatabase.AddCacheServer(string! url) -> void

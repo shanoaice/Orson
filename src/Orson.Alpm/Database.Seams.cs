@@ -65,7 +65,7 @@ public abstract unsafe partial class Database
   /// The failure-returning seam for <see cref="LoadGroupCache" />. See <see cref="TryLoadPackageCache" /> for the
   /// shape and for why this entry point may read the errno.
   /// </summary>
-  internal bool TryLoadGroupCache([NotNullWhen(true)] out AlpmList<Group>? cache,
+  internal bool TryLoadGroupCache([NotNullWhen(true)] out AlpmList<GroupView>? cache,
     [NotNullWhen(false)] out AlpmFailure? failure)
   {
     var handlePtr = RawHandle;
@@ -77,7 +77,7 @@ public abstract unsafe partial class Database
       return false;
     }
 
-    cache = AlpmList<Group>.Borrow(groupCache, &Group.Factory, CacheLifetime);
+    cache = AlpmList<GroupView>.Borrow(groupCache, &GroupView.Factory, CacheLifetime);
     return true;
   }
 
