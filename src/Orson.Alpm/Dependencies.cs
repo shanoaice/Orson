@@ -60,7 +60,9 @@ public sealed unsafe class Dependency
     Depmod = depmod;
   }
 
-  internal static Dependency Factory(void* ptr, Lifetime lifetime) => new((_alpm_depend_t*)ptr);
+  internal static Dependency BareFactory(void* ptr) => new((_alpm_depend_t*)ptr);
+
+  internal static Dependency Factory(void* ptr, Lifetime lifetime) => BareFactory(ptr);
 
   /// <summary>
   /// Borrowed view over a dependency list owned by libalpm (for example <c>alpm_pkg_get_depends</c>,

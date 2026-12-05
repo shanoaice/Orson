@@ -60,13 +60,15 @@ Dependency | 1 | delegated to caller | Factory(void*, Lifetime) receives the dep
 
 FileConflict | 1 | delegated to caller | Factory(void*) receives the file-conflict entry as a parameter and copies its three strings out eagerly. Nothing is retained.
 
-FileList | 1 | KeepAlive proven | get_Item calls GC.KeepAlive(this) before returning the materialised PackageFile. The file array is owned by the package and FileList.Lifetime is that package's token; the field is declared non-nullable LifetimeStamp.
+FileList | 2 | KeepAlive proven | get_Item and ToArray call GC.KeepAlive(this) before returning the materialised PackageFile or array. The file array is owned by the package and FileList.Lifetime is that package's token; the field is declared non-nullable LifetimeStamp.
 
 Group | 4 | delegated Factory plus a parameter-owned call | Factory(void*, Lifetime) receives the group pointer as a parameter and copies the name and package list out. FindPackages anchors the dbs parameter through TransientAlpmListAllocator and Database.ResolveLifetime - which reads each database's pointer and keeps dbs may-live across the native call - and calls GC.KeepAlive(this) on a Group that owns no native memory.
 
 LoadedPackage | 1 | owns the handle it is handed | The internal constructor takes the native pointer and a non-nullable ChildLifetime from AlpmSession.LoadPackage, which registers the pointer in the session registry for cleanup. LoadedPackage.View and LoadedPackage.ToSnapshot check ownership, and LoadedPackage.Dispose / Disown manage the pointer without a finalizer.
 
 PackageFile | 1 | delegated to caller | Factory(void*) receives the file entry as a parameter. PackageFile is an eager snapshot struct that copies mode, size and name out and retains no pointer.
+
+PackageSnapshot | 10 | KeepAlive on LifetimeDomain | Materializes the 10 metadata/backup lists from package.BackingStruct while anchoring package.LifetimeDomain with GC.KeepAlive(package.LifetimeDomain).
 
 PackageVersion.CompareTo | 1 | owns no native memory | The type stores its UTF-8 bytes inline (up to 31 bytes) or in a managed byte array, and holds no native pointer. CompareTo marshals both operands into Utf8Buffer instances for the duration of alpm_pkg_vercmp, so no finalizer of this type could free what this call reads.
 PackageView | 3 | delegated to caller | Factory(void*, Lifetime) receives the package pointer as a parameter. The constructor only stores the pointer and the token; it dereferences nothing, so the caller's view keeps both alive.

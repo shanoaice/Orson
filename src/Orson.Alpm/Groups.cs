@@ -20,7 +20,7 @@ public sealed class Group
   {
     ArgumentNullException.ThrowIfNull(lifetime);
     Name = NativeString.FromNative((nint)backingStruct->name)!;
-    Packages = [.. AlpmList<PackageView>.Borrow(backingStruct->packages, &PackageView.Factory, lifetime)];
+    Packages = NativeListMarshal.MaterializeBorrowed(backingStruct->packages, &PackageView.Factory, (Lifetime)lifetime);
   }
 
   internal static unsafe Group Factory(void* ptr, Lifetime lifetime)

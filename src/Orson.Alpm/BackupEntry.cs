@@ -15,9 +15,11 @@ public sealed class BackupEntry
     Hash = backingStruct->hash != null ? NativeString.FromNative((nint)backingStruct->hash) : null;
   }
 
+  internal static unsafe BackupEntry BareFactory(void* ptr) => new((_alpm_backup_t*)ptr);
+
   // The token parameter matches the element-factory delegate signature; a Backup is an eager
   // snapshot, so an issued element retains no native pointer and needs no element token.
-  internal static unsafe BackupEntry Factory(void* ptr, Lifetime lifetime) => new((_alpm_backup_t*)ptr);
+  internal static unsafe BackupEntry Factory(void* ptr, Lifetime lifetime) => BareFactory(ptr);
 
   /// <summary>Borrowed view over a backup-entry list owned by libalpm (for example <c>alpm_pkg_get_backup</c>).</summary>
   /// <param name="ptr">The borrowed list. May be <c>null</c>.</param>

@@ -1,3 +1,6 @@
+using Orson.Alpm.Bindings;
+using Orson.Alpm.Interop;
+
 namespace Orson.Alpm;
 
 /// <summary>
@@ -21,7 +24,7 @@ public sealed class PackageSnapshot : IPackageMetadata
   /// Copies <paramref name="package" />; when <paramref name="includeFiles" /> is set, the file list and backup entries
   /// are copied too.
   /// </summary>
-  internal PackageSnapshot(PackageView package, bool includeFiles)
+  internal unsafe PackageSnapshot(PackageView package, bool includeFiles)
   {
     Name = package.Name;
     Version = package.Version;
@@ -40,29 +43,34 @@ public sealed class PackageSnapshot : IPackageMetadata
     Origin = package.Origin;
     Reason = package.Reason;
     Validation = package.Validation;
-    Licenses = [.. package.Licenses];
-    Groups = [.. package.Groups];
-    Depends = [.. package.Depends];
-    OptionalDepends = [.. package.OptionalDepends];
-    Conflicts = [.. package.Conflicts];
-    Provides = [.. package.Provides];
-    Replaces = [.. package.Replaces];
-    CheckDepends = [.. package.CheckDepends];
-    MakeDepends = [.. package.MakeDepends];
+
+    var pkgPtr = package.BackingStruct;
+    Licenses = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_licenses(pkgPtr), &AlpmStringList.BareStringFactory);
+    Groups = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_groups(pkgPtr), &AlpmStringList.BareStringFactory);
+    Depends = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_depends(pkgPtr), &Dependency.BareFactory);
+    OptionalDepends = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_optdepends(pkgPtr), &Dependency.BareFactory);
+    Conflicts = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_conflicts(pkgPtr), &Dependency.BareFactory);
+    Provides = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_provides(pkgPtr), &Dependency.BareFactory);
+    Replaces = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_replaces(pkgPtr), &Dependency.BareFactory);
+    CheckDepends = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_checkdepends(pkgPtr), &Dependency.BareFactory);
+    MakeDepends = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_makedepends(pkgPtr), &Dependency.BareFactory);
+
     DownloadSize = package.DownloadSize;
     HasScriptlet = package.HasScriptlet;
     Base64Signature = package.Base64Signature;
 
     if (includeFiles)
     {
-      Files = [.. package.Files];
-      BackupFiles = [.. package.BackupFiles];
+      Files = package.Files.ToArray();
+      BackupFiles = NativeListMarshal.MaterializeBorrowed(NativeMethods.alpm_pkg_get_backup(pkgPtr), &BackupEntry.BareFactory);
     }
     else
     {
       Files = null;
       BackupFiles = null;
     }
+
+    GC.KeepAlive(package.LifetimeDomain);
   }
 
   /// <summary>Gets the package name.</summary>
