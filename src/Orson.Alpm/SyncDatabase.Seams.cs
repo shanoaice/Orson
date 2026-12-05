@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using Orson.Alpm.Bindings;
-using Orson.Alpm.Interop;
 
 namespace Orson.Alpm;
 
@@ -13,9 +12,10 @@ public sealed unsafe partial class SyncDatabase
 
     InvalidateViews("Database.Update");
 
-    using var builder = new TransientAlpmListAllocator();
-    var list = builder.ConstructNative([this]);
-    var ret = NativeMethods.alpm_db_update(handlePtr, list, force ? 1 : 0);
+    var dbPtr = ValidatedPtr;
+    var node = new _alpm_list_t { data = dbPtr, next = null };
+    node.prev = &node;
+    var ret = NativeMethods.alpm_db_update(handlePtr, &node, force ? 1 : 0);
     if (ret < 0)
     {
       var rawErrno = (int)NativeMethods.alpm_errno(handlePtr);

@@ -110,9 +110,21 @@ public abstract unsafe partial class Database : INativeWrapper
   /// </exception>
   internal static ChildLifetime ResolveLifetime(IReadOnlyCollection<Database> databases, _alpm_db_t* dbPtr)
   {
-    foreach (var database in databases)
+    if (databases is IReadOnlyList<Database> list)
     {
-      if (database.ValidatedPtr == dbPtr) return database.CacheLifetime;
+      var count = list.Count;
+      for (var i = 0; i < count; i++)
+      {
+        var database = list[i];
+        if (database.ValidatedPtr == dbPtr) return database.CacheLifetime;
+      }
+    }
+    else
+    {
+      foreach (var database in databases)
+      {
+        if (database.ValidatedPtr == dbPtr) return database.CacheLifetime;
+      }
     }
 
     throw new InvalidOperationException(

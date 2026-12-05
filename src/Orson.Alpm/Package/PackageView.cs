@@ -544,11 +544,27 @@ public readonly unsafe partial struct PackageView : IPackageMetadata, IEquatable
     var matchedPtr = NativeMethods.alpm_find_satisfier(nativeList, depBuf.Ptr);
     if (matchedPtr == null) return null;
 
-    foreach (var pkg in packages)
+    if (packages is AlpmList<PackageView> alpmList)
     {
-      if (pkg.BackingStruct == matchedPtr)
+      foreach (var pkg in alpmList)
       {
-        return pkg;
+        if (pkg.BackingStruct == matchedPtr) return pkg;
+      }
+    }
+    else if (packages is IReadOnlyList<PackageView> list)
+    {
+      var count = list.Count;
+      for (var i = 0; i < count; i++)
+      {
+        var pkg = list[i];
+        if (pkg.BackingStruct == matchedPtr) return pkg;
+      }
+    }
+    else
+    {
+      foreach (var pkg in packages)
+      {
+        if (pkg.BackingStruct == matchedPtr) return pkg;
       }
     }
 
