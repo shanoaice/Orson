@@ -33,7 +33,7 @@ internal static partial class UnmanagedDestructors
   }
 
   [LibraryImport("libc", EntryPoint = "free")]
-  internal unsafe static partial void CFree(void* ptr);
+  internal static unsafe partial void CFree(void* ptr);
 
   /// <summary>libc <c>free</c> as an element destructor for <c>alpm_list_free_inner</c>.</summary>
   /// <remarks>
@@ -51,7 +51,7 @@ internal static partial class UnmanagedDestructors
   /// the lifetime of a list (paired via <c>alpm_list_free_inner</c>).
   /// </summary>
   [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-  internal unsafe static void UnmanagedFreeExtern(void* ptr)
+  internal static unsafe void UnmanagedFreeExtern(void* ptr)
   {
     NativeMemory.Free(ptr);
   }

@@ -28,7 +28,7 @@ public sealed class LogCallbackTests
 
   [DllImport(HarnessLibrary, EntryPoint = "orson_shim_test_invoke", CallingConvention = CallingConvention.Cdecl,
     ExactSpelling = true)]
-  private static unsafe extern void Invoke(
+  private static extern unsafe void Invoke(
     delegate* unmanaged[Cdecl]<void*, int, byte*, void*, void> callback,
     void* context,
     int level,
