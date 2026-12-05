@@ -13,6 +13,10 @@ items:
   items:
   - name: Database
     uid: Orson.Alpm.Database
+  - name: LocalDatabase
+    uid: Orson.Alpm.LocalDatabase
+  - name: SyncDatabase
+    uid: Orson.Alpm.SyncDatabase
   - name: DatabaseUsage
     uid: Orson.Alpm.DatabaseUsage
   - name: Group
@@ -20,8 +24,8 @@ items:
 
 - name: Packages & Files
   items:
-  - name: Package
-    uid: Orson.Alpm.Package
+  - name: IPackageMetadata
+    uid: Orson.Alpm.IPackageMetadata
   - name: LoadedPackage
     uid: Orson.Alpm.LoadedPackage
   - name: PackageView
@@ -102,6 +106,23 @@ items:
   items:
   - name: AlpmCallbacks
     uid: Orson.Alpm.AlpmCallbacks
+    items:
+    - name: LogMessageHandler
+      uid: Orson.Alpm.AlpmCallbacks.LogMessageHandler
+    - name: InstallIgnorePackageHandler
+      uid: Orson.Alpm.AlpmCallbacks.InstallIgnorePackageHandler
+    - name: ReplacePackageHandler
+      uid: Orson.Alpm.AlpmCallbacks.ReplacePackageHandler
+    - name: PackageConflictHandler
+      uid: Orson.Alpm.AlpmCallbacks.PackageConflictHandler
+    - name: CorruptedPackageHandler
+      uid: Orson.Alpm.AlpmCallbacks.CorruptedPackageHandler
+    - name: RemoveUnresolvablePackagesHandler
+      uid: Orson.Alpm.AlpmCallbacks.RemoveUnresolvablePackagesHandler
+    - name: SelectProviderHandler
+      uid: Orson.Alpm.AlpmCallbacks.SelectProviderHandler
+    - name: ImportKeyHandler
+      uid: Orson.Alpm.AlpmCallbacks.ImportKeyHandler
   - name: LogLevel
     uid: Orson.Alpm.LogLevel
   - name: FetchResult
@@ -193,32 +214,30 @@ items:
       uid: Orson.Alpm.AlpmEvent.PackageRetrieveFailed
   - name: AlpmDownloadEvent
     uid: Orson.Alpm.AlpmDownloadEvent
-    items:
-    - name: Init
-      uid: Orson.Alpm.AlpmDownloadEvent.Init
-    - name: Progress
-      uid: Orson.Alpm.AlpmDownloadEvent.Progress
-    - name: Retry
-      uid: Orson.Alpm.AlpmDownloadEvent.Retry
-    - name: Completed
-      uid: Orson.Alpm.AlpmDownloadEvent.Completed
-  - name: AlpmQuestion
-    uid: Orson.Alpm.AlpmQuestion
-    items:
-    - name: InstallIgnoredPackage
-      uid: Orson.Alpm.AlpmQuestion.InstallIgnoredPackage
-    - name: ReplacePackage
-      uid: Orson.Alpm.AlpmQuestion.ReplacePackage
-    - name: PackageConflict
-      uid: Orson.Alpm.AlpmQuestion.PackageConflict
-    - name: CorruptedPackage
-      uid: Orson.Alpm.AlpmQuestion.CorruptedPackage
-    - name: RemovePackages
-      uid: Orson.Alpm.AlpmQuestion.RemovePackages
-    - name: SelectProvider
-      uid: Orson.Alpm.AlpmQuestion.SelectProvider
-    - name: ImportKey
-      uid: Orson.Alpm.AlpmQuestion.ImportKey
+  - name: DownloadEventType
+    uid: Orson.Alpm.DownloadEventType
+  - name: DownloadInit
+    uid: Orson.Alpm.DownloadInit
+  - name: DownloadProgress
+    uid: Orson.Alpm.DownloadProgress
+  - name: DownloadRetry
+    uid: Orson.Alpm.DownloadRetry
+  - name: DownloadCompleted
+    uid: Orson.Alpm.DownloadCompleted
+  - name: InstallIgnorePackageQuestion
+    uid: Orson.Alpm.InstallIgnorePackageQuestion
+  - name: ReplacePackageQuestion
+    uid: Orson.Alpm.ReplacePackageQuestion
+  - name: PackageConflictQuestion
+    uid: Orson.Alpm.PackageConflictQuestion
+  - name: CorruptedPackageQuestion
+    uid: Orson.Alpm.CorruptedPackageQuestion
+  - name: RemoveUnresolvablePackagesQuestion
+    uid: Orson.Alpm.RemoveUnresolvablePackagesQuestion
+  - name: SelectProviderQuestion
+    uid: Orson.Alpm.SelectProviderQuestion
+  - name: ImportKeyQuestion
+    uid: Orson.Alpm.ImportKeyQuestion
 
 - name: Signatures
   items:
@@ -233,4 +252,9 @@ items:
     uid: Orson.Alpm.AlpmList`1.Enumerator
   - name: AlpmStringList
     uid: Orson.Alpm.AlpmStringList
+
+- name: Extensions
+  items:
+  - name: CachyOs
+    uid: Orson.Alpm.Extensions.CachyOs
 

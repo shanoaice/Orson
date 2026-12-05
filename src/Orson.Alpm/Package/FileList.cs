@@ -111,9 +111,8 @@ public sealed unsafe class FileList : IReadOnlyList<PackageFile>
 
   /// <summary>Forward-only enumerator over the borrowed array of file entries.</summary>
   /// <remarks>
-  /// <c>Count - 1</c> <i>before</i> advancing, which ended every sequence one element early: a one-entry list
-  /// yielded nothing at all and a longer list silently dropped its last file. It is index-based, so it now leaves the index
-  /// one past the last element, as the contract requires.
+  /// Disposing the enumerator is a no-op because the underlying array is owned by the package.
+  /// Advancing validates the owning package's lifetime stamp before reading each entry.
   /// </remarks>
   public struct Enumerator(FileList fileList) : IEnumerator<PackageFile>
   {

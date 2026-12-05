@@ -12,8 +12,8 @@ Add a package reference to `Orson.Alpm`:
 </ItemGroup>
 ```
 
-Make sure you have libalpm installed on you machine. If you are on Arch Linux or any distro that uses pacman as a package manager, you already do.  
-If you want to read the MTree info of local packages, you will also need libarchive. libarchive is a dependency of pacman on Arch Linux, so you should also probably have them.
+Make sure you have libalpm installed on your machine. If you are on Arch Linux or any distro that uses pacman as a package manager, you already do.
+If you want to read the MTree info of local packages, you will also need libarchive. libarchive is a dependency of pacman on Arch Linux, so you already have it there.
 
 ## Initializing an ALPM Session
 
@@ -23,10 +23,10 @@ The primary entry point is the `AlpmSession` class:
 using Orson.Alpm;
 
 // Initialize an ALPM handle with the system root and default database path
-using var alpm = new AlpmSession(root: "/", dbpath: "/var/lib/pacman");
+using var alpm = AlpmSession.Acquire(root: "/", dbpath: "/var/lib/pacman");
 ```
 
-`AlpmSession` implements `IDisposable`. Always dispose the instance when finished, or wrap it in a `using` declaration.
+`AlpmSession` implements `IDisposable` and enforces one active session per process. Always dispose the instance when finished, or wrap it in a `using` declaration.
 
 ## Querying the Local Database
 
@@ -36,8 +36,7 @@ The local database contains installed packages on the system:
 var localDb = alpm.GetLocalDatabase();
 
 // 1. Find a specific package
-var glibc = localDb.GetPackage("glibc");
-if (glibc != null)
+if (localDb.GetPackage("glibc") is { } glibc)
 {
     Console.WriteLine($"Installed: {glibc.Name} {glibc.Version} (Size: {glibc.InstalledSize} bytes)");
 }
@@ -58,11 +57,11 @@ If you need to keep package metadata across scopes or pass it to background thre
 ```csharp
 PackageSnapshot snapshot;
 
-using (var alpm = new AlpmSession("/", "/var/lib/pacman"))
+using (var alpm = AlpmSession.Acquire("/", "/var/lib/pacman"))
 {
     var localDb = alpm.GetLocalDatabase();
-    var pkg = localDb.GetPackage("linux")!;
-    
+    var pkg = localDb.GetPackage("linux")!.Value;
+
     // Detaches unmanaged pointers into pure managed memory
     snapshot = pkg.ToSnapshot(includeFiles: false);
 } // alpm is disposed here

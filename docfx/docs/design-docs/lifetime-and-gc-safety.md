@@ -20,10 +20,10 @@ Only a few managed types own native memory. Everything else borrows from one of 
 | Type                                              | Kind  | What it holds                                                  | Released by                                                                 |
 |---------------------------------------------------|-------|----------------------------------------------------------------|-----------------------------------------------------------------------------|
 | `AlpmSession`                                     | owner | the `alpm_handle_t` inside a `SafeAlpmHandle`                  | `Dispose`, or the handle's finalizer                                        |
-| `Database`                                        | owner | an `alpm_db_t*` owned by a session or by the database registry | `libalpm`, on unregister or handle release                                  |
+| `LocalDatabase`, `SyncDatabase`                   | owner | an `alpm_db_t*` owned by a session or by `SyncDatabaseRegistry` | `libalpm`, on unregister or handle release                                  |
 | `Transaction`                                     | owner | the active `alpm_trans_t` on the handle                        | `Dispose` (`alpm_trans_release`)                                            |
 | `LoadedPackage`                                   | owner | an `alpm_pkg_t*` loaded from a file                            | `Dispose`, the hand-over to a transaction, or the sweep in `AlpmSession.Dispose()` |
-| `PackageView`, `FileList`, `Group`, `AlpmList<T>` | view  | a native pointer plus a stamp                                  | never; they only borrow                                                     |
+| `PackageView`, `FileList`, `AlpmList<T>`          | view  | a native pointer plus a `LifetimeStamp`                        | never; they only borrow                                                     |
 
 A view never owns memory. A view must therefore know when its borrow has become invalid, and that is
 what a stamp records.
@@ -34,9 +34,9 @@ A **domain** (`Lifetime`) is one object libalpm can release on its own. Each dom
 monotonically increasing generation counter and a strong reference to the managed owner, which is the
 GC anchor.
 
-- A **root** domain belongs to a session (`AlpmSession`) or to a file-loaded package.
-- A **child** domain belongs to one database or to one transaction. `CreateChild` refuses to build a
-  third level, because no stamp would cover it.
+- A **root** domain (`RootLifetime`) belongs to a session (`AlpmSession`), anchored to `SafeAlpmHandle`.
+- A **child** domain (`ChildLifetime`) belongs to one database, transaction, loaded package, or callback frame. `CreateChild` refuses to build a third level, because no stamp would cover it.
+- A **facet** (`LifetimeFacet`) is a sub-domain owned by a `ChildLifetime` (`PackageCache` on a sync database, `TransactionRemovedPackages` on a transaction) for parts libalpm can rebuild or release without retiring the parent resource.
 
 A **stamp** (`LifetimeStamp`) is a readonly struct a view holds. It records four values: the resource
 domain, that domain's generation at capture time, the root domain, and the root's generation. A check
@@ -53,8 +53,8 @@ Every `libalpm` call that frees memory a view could borrow falls into one of two
 
 | Scope            | Events                                                                                                                                                                                  |
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Session**      | `alpm_release`; `alpm_unregister_all_syncdbs`; a commit, which rewrites the local database cache and can free individual local packages                                                 |
-| **One resource** | `alpm_db_unregister`, `alpm_db_update`, the lazy cache rebuild, and the server-list setters (a database); `alpm_trans_release` (a transaction); `alpm_pkg_free` (a file-loaded package) |
+| **Session**      | `alpm_release`; `alpm_unregister_all_syncdbs`                                                                                                                                           |
+| **One resource** | `alpm_db_unregister`, `alpm_db_update` (`PackageCache` facet), and server-list setters (`SyncDatabase`); `alpm_trans_commit` (`LocalDatabase` + `Transaction`); `alpm_trans_release` (`Transaction`); `alpm_pkg_free` (`LoadedPackage`) |
 
 Nothing below a package can be released on its own. The file list is an inline struct inside the
 package. The dependency, backup, and xdata lists are freed only by `_alpm_pkg_free`. A lazy load
@@ -72,16 +72,17 @@ which a view still passes its check.
 |---------------------------------------------|----------------------------------------------------------------------------------------------------------|
 | `AlpmSession.Dispose()`                     | the root domain, before the handle is released                                                           |
 | `SafeAlpmHandle.ReleaseHandle`              | the root domain, before `alpm_release`                                                                   |
-| `Transaction.Commit()`                      | the root domain, before `alpm_trans_commit`                                                              |
+| `Transaction.Commit()`                      | the local-database domain and the transaction domain, keeping sync databases and their views alive       |
+| `Transaction.Prepare()` / `RemovePackage()` | the transaction's `TransactionRemovedPackages` facet                                                     |
 | `Transaction.Dispose()`                     | the transaction domain, before `alpm_trans_release`                                                      |
-| `Database.Unregister()`                     | that database's domain (cascading into its facets), removes it from `SyncDatabaseRegistry`, and retires the sync-database list domain |
+| `SyncDatabase.Unregister()`                 | that database's domain (cascading into its facets) and removes it from `SyncDatabaseRegistry`            |
 | `SyncDatabase.Update()`                     | that database's `PackageCache` facet only, leaving `SyncDatabase` wrappers and server lists alive        |
-| `AlpmSession.UnregisterAllSyncDatabases()`  | every registered sync-database domain, the sync-database list domain, and clears `SyncDatabaseRegistry`  |
+| `AlpmSession.UnregisterAllSyncDatabases()`  | every registered sync-database domain and clears `SyncDatabaseRegistry`                                  |
 | `LoadedPackage.Dispose()` and the hand-over | that package's own domain                                                                                |
 
-Two consequences are deliberate. A commit invalidates every view in the session, not only local
-database views. Unregistering one database also invalidates session-level list views. Both trade
-precision for safety: an over-invalidated view throws, an under-invalidated view reads freed memory.
+Unregistering or committing invalidates the owning domain as a whole rather than tracking individual
+package pointers, trading precision for safety: an over-invalidated view throws, whereas an
+under-invalidated view would read freed memory.
 
 ## 4. Guard enforcement
 
@@ -106,9 +107,8 @@ Two properties follow.
 - The pointer is assigned only in the constructor. A wrapper's pointer is fixed for its lifetime.
 
 **The one exception is a cached member.** `field ??=` returns the cached value without evaluating its
-right-hand side, so the guarded accessor never runs on a later read. Every caching member therefore
-carries an explicit `ThrowIfDisposed()` before it returns. `PackageBase.Name` and ten other members
-do this, and a test pins the behavior.
+right-hand side, so the guarded accessor never runs on a later read. Every caching member (such as
+`Database.Name`) therefore carries an explicit lifetime check before it returns.
 
 ## 5. GC anchoring
 
@@ -177,15 +177,11 @@ memory during construction.
 6. A session belongs to one thread. The domain registry relies on that, and adding a lock to it would
    protect the registry while leaving `libalpm`'s own state unprotected.
 
-## 8. Known gaps and accepted trades
+## 8. Accepted trades
 
-One gap is open. One trade was accepted, and it is written down here so that it is not re-litigated
-from memory.
-
-- **Open.** Callback payloads carry the callback frame's stamp rather than the stamp of the resource
-  that owns each package. That is safe - the frame dies before the callback returns, and a session
-  retires the frame - but it is coarse: a payload refused after its frame ends cannot tell a
-  package that is gone from one that is still alive.
+Callback payloads resolve each package's owning database or active transaction domain via
+`AlpmSession.ResolvePackageLifetime`, falling back to the callback frame's child domain only for
+unowned packages. One deliberate trade remains for `LoadedPackage`:
 
 ### 8.1 A dropped `LoadedPackage` is an accepted leak
 

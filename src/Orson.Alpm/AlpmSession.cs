@@ -401,28 +401,18 @@ public sealed partial class AlpmSession : IDisposable
     return updated;
   }
 
-  /// <summary>Releases the database lock this session handle holds.</summary>
+  /// <summary>Releases the database lock held by this session.</summary>
   /// <remarks>
+  /// Closes the lock file descriptor and deletes <see cref="AlpmOptions.Lockfile" /> when this session holds the lock
+  /// (during an active transaction or <see cref="UpdateDatabases" />).
   /// <para>
-  /// The lock is owned by the handle, and libalpm records it as two items: an open file descriptor on the lock file
-  /// and the file itself. This method drops both halves in the order libalpm requires: it closes
-  /// the descriptor first, so the handle stops believing it is locked, and unlinks afterward. Simply removing the file with
-  /// <see cref="System.IO.File" /> instead leaves the descriptor open, and libalpm will still consider the lock to be active.
-  /// </para>
-  /// <para>
-  /// Releasing is meaningful only while this session holds the lock, which is only ever true between
-  /// <see cref="BeginTransaction" /> and the transaction's release, or inside <see cref="UpdateDatabases" />. With nothing
-  /// locked, libalpm returns success without doing anything, and so does this method.
-  /// </para>
-  /// <para>
-  /// What this deliberately does <b>not</b> do: remove a lock file some other session — or a crashed one — left
-  /// behind. A lock left by a dead process looks exactly like a lock held by a live one (an empty, mode-0000 file carrying
-  /// no holder information), so the two cannot be told apart by looking at it; the decision belongs to whoever knows no
-  /// other instance is running. Delete the file with <see cref="System.IO.File" /> once you have decided that, not through
-  /// this method — letting every caller of <see cref="Unlock" /> delete whatever they find turns a no-op into a silent
-  /// unlock of someone else's session.
+  /// When this session does not hold the lock, this method is a no-op; it never deletes a lock file created by another
+  /// process. If a stale lock file remains after a crash and no other instance is running, delete
+  /// <see cref="AlpmOptions.Lockfile" /> directly with <see cref="System.IO.File" />.
   /// </para>
   /// </remarks>
+  /// <exception cref="ObjectDisposedException">The session has been disposed.</exception>
+  /// <exception cref="InvalidOperationException">Unlinking the held lock file failed.</exception>
   public void Unlock()
   {
     ThrowIfDisposed();
