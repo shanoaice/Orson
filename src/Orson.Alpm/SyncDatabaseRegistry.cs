@@ -34,11 +34,11 @@ internal sealed unsafe class SyncDatabaseRegistry
     return domain;
   }
 
-  /// <summary>Wraps a native sync database pointer using its deduplicated domain and unregistration hook.</summary>
+  /// <summary>Wraps a native sync database pointer using its deduplicated domain and registry.</summary>
   internal SyncDatabase Wrap(_alpm_db_t* dbPtr, string? knownName = null)
   {
     var domain = GetOrCreateDomain(dbPtr, knownName);
-    return new SyncDatabase(dbPtr, domain, () => Unregister(dbPtr, domain));
+    return new SyncDatabase(dbPtr, domain, this);
   }
 
   /// <summary>Retires every registered sync-database domain and clears the registry.</summary>

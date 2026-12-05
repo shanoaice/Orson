@@ -10,12 +10,12 @@ namespace Orson.Alpm;
 /// </remarks>
 public sealed unsafe partial class SyncDatabase : Database
 {
-  private readonly Action? _onUnregistered;
+  private readonly SyncDatabaseRegistry? _registry;
 
-  internal SyncDatabase(_alpm_db_t* backingStruct, ChildLifetime lifetime, Action? onUnregistered = null)
+  internal SyncDatabase(_alpm_db_t* backingStruct, ChildLifetime lifetime, SyncDatabaseRegistry? registry = null)
     : base(backingStruct, lifetime)
   {
-    _onUnregistered = onUnregistered;
+    _registry = registry;
   }
 
   /// <summary>
@@ -228,6 +228,6 @@ public sealed unsafe partial class SyncDatabase : Database
     }
 
     Lifetime.Invalidate("Database.Unregister()");
-    _onUnregistered?.Invoke();
+    _registry?.Unregister(dbPtr, Lifetime);
   }
 }

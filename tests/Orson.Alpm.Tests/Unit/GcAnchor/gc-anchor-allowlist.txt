@@ -54,6 +54,8 @@ SyncDatabase | 6 | token-carrying construction | Accessors either call GC.KeepAl
 
 SyncDatabaseRegistry.GetOrCreateDomain | 1 | delegated to caller | alpm_db_get_name reads the tree name from a caller-provided _alpm_db_t* that is live under the session's sync-database list or active callback frame.
 
+SyncDatabaseRegistry.Wrap | 1 | delegated to caller | Wraps a caller-provided _alpm_db_t* that is live under the session's sync-database list or active callback frame, anchoring the SyncDatabase to its deduplicated ChildLifetime.
+
 MissingDependency | 1 | delegated to caller | Factory(void*) receives the entry as a parameter and copies the target and causing package names out eagerly. Nothing is retained beyond the strings.
 
 Dependency | 1 | delegated to caller | Factory(void*, Lifetime) receives the dependency as a parameter and copies it out eagerly. Nothing native is retained.
