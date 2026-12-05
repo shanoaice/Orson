@@ -3,4 +3,5 @@
   <Project Path="src\Orson.Alpm\Orson.Alpm.csproj" />
   <Project Path="src\Orson.Benchmarks\Orson.Benchmarks.csproj" />
   <Project Path="tests\Orson.Alpm.Tests\Orson.Alpm.Tests.csproj" />
+  <Project Path="tests\Orson.NativeLeakProbe\Orson.NativeLeakProbe.csproj" />
 </Solution>
