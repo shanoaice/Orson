@@ -88,34 +88,22 @@ public sealed partial class AlpmSession : IDisposable
       ArgumentNullException.ThrowIfNull(root);
       ArgumentNullException.ThrowIfNull(dbpath);
 
-      var initializeErrno = (_alpm_errno_t*)NativeMemory.Alloc(sizeof(_alpm_errno_t));
-      *initializeErrno = _alpm_errno_t.ALPM_ERR_OK;
+      var initializeErrno = _alpm_errno_t.ALPM_ERR_OK;
 
-      _alpm_handle_t* rawHandle;
-      try
-      {
-        Span<byte> rootScratch = stackalloc byte[256];
-        Span<byte> dbpathScratch = stackalloc byte[256];
-        using var rootBuf = new Utf8Buffer(root, rootScratch);
-        using var dbpathBuf = new Utf8Buffer(dbpath, dbpathScratch);
-        rawHandle = NativeMethods.alpm_initialize(rootBuf.Ptr, dbpathBuf.Ptr, initializeErrno);
-      }
-      catch
-      {
-        NativeMemory.Free(initializeErrno);
-        throw;
-      }
+      Span<byte> rootScratch = stackalloc byte[256];
+      Span<byte> dbpathScratch = stackalloc byte[256];
+      using var rootBuf = new Utf8Buffer(root, rootScratch);
+      using var dbpathBuf = new Utf8Buffer(dbpath, dbpathScratch);
+      var rawHandle = NativeMethods.alpm_initialize(rootBuf.Ptr, dbpathBuf.Ptr, &initializeErrno);
 
       if (rawHandle == null)
       {
-        var rawErrno = (int)*initializeErrno;
-        NativeMemory.Free(initializeErrno);
+        var rawErrno = (int)initializeErrno;
         handle = null;
         failure = AlpmFailure.Of(rawErrno, "initialize libalpm");
         return false;
       }
 
-      NativeMemory.Free(initializeErrno);
       handle = new SafeAlpmHandle(rawHandle, leaseEpoch);
       failure = null;
       return true;
@@ -446,6 +434,10 @@ public sealed partial class AlpmSession : IDisposable
   }
 
   /// <summary>Writes an audit record to the log file.</summary>
+  /// <remarks>
+  /// <paramref name="message" /> is written literally and does not accept C-style <c>printf</c> format specifiers.
+  /// A trailing newline is appended if absent.
+  /// </remarks>
   public unsafe void LogAction(string prefix, string message)
   {
     ThrowIfDisposed();
