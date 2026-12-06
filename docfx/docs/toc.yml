@@ -1,6 +1,8 @@
-- name: Introduction
-  href: introduction.md
 - name: Getting Started
-  href: getting-started.md
-- name: Lifetime and GC Safety
-  href: design-docs/lifetime-and-gc-safety.md
+  href: ../index.md
+- name: Lifetimes and Ownership
+  href: lifetimes-and-ownership.md
+- name: Design Docs
+  items:
+  - name: Lifetime and GC Safety
+    href: design-docs/lifetime-and-gc-safety.md

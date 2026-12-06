@@ -1,5 +1,8 @@
 # Lifetime and GC Safety
 
+> [!NOTE]
+> This is an internal design reference for contributors and maintainers. If you are using `Orson.Alpm` in your application, read [Lifetimes and Ownership](../lifetimes-and-ownership.md) instead.
+
 ## 1. Two hazards, two answers
 
 The wrapper borrows memory that `libalpm` owns. Two failures can make a borrow read freed memory.
