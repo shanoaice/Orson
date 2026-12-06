@@ -282,20 +282,16 @@ public sealed partial class AlpmSession : IDisposable
   }
 
   /// <summary>
-  /// Returns the transaction this handle has initialized, beginning one with <paramref name="flags" /> when there
-  /// is none.
+  /// Initialize a transaction with <paramref name="flags" />. Fails if a transaction is already active on this handle.
   /// </summary>
   /// <param name="flags">
   /// The transaction's flags. The default, <c>0</c>, is libalpm's fully-checked mode - see
   /// <see cref="TransactionFlags" /> for what each deviation from it means.
   /// </param>
   /// <returns>The new transaction.</returns>
-  /// <remarks>
-  /// libalpm initializes at most one transaction per handle. This method does not join an active transaction; it
-  /// throws instead, and the caller must dispose the active transaction before starting another.
-  /// </remarks>
   /// <exception cref="InvalidOperationException">
-  /// A transaction is already active on this session. Dispose the active transaction before starting another.
+  /// A transaction is already active on this session. Dispose the active transaction before starting another,
+  /// or retrieve the active transaction from <see cref="CurrentTransaction" />.
   /// </exception>
   public Transaction BeginTransaction(TransactionFlags flags = default)
   {
@@ -534,11 +530,11 @@ public sealed partial class AlpmSession : IDisposable
   /// Wraps <c>alpm_find_group_pkgs</c>, which filters group members for transaction installation:
   /// <list type="bullet">
   /// <item><description>Deduplicates by package name, keeping only the first matching database entry.</description></item>
-  /// <item><description>When <see cref="CurrentTransaction" /> has <see cref="TransactionFlags.Needed" />, logs a warning and omits members already installed at the same version.</description></item>
-  /// <item><description>For members matching <see cref="AlpmOptions.IgnorePackages" /> or <see cref="AlpmOptions.IgnoreGroups" />, invokes <see cref="AlpmCallbacks.OnInstallIgnorePackage" /> (defaulting to skip unless the handler sets <c>Install = true</c>).</description></item>
+  /// <item><description>When <see cref="CurrentTransaction" /> has flag <see cref="TransactionFlags.Needed" /> set, logs a warning and omits members already installed at the same version.</description></item>
+  /// <item><description>For members matching <see cref="AlpmOptions.IgnorePackages" /> or <see cref="AlpmOptions.IgnoreGroups" />, invokes <see cref="AlpmCallbacks.OnInstallIgnorePackage" />.</description></item>
   /// </list>
   /// <para>
-  /// For unfiltered read-only group inspection, call <see cref="Database.GetGroup" /> or <see cref="Database.LoadGroupCache" />.
+  /// For unfiltered read-only group inspection, call <see cref="Database.GetGroup" /> or <see cref="Database.LoadGroupCache" /> on each database.
   /// </para>
   /// <para>
   /// Each returned view stays anchored to the database that owns it. Unregistering or updating one database
